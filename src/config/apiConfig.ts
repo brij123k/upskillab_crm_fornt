@@ -36,6 +36,16 @@ const ApiConfig = {
   togglePoolActive:(id:string)=>`${url}/pool/toggle/${id}`,
   blockUser:(id:string)=>`${url}/users/${id}/toggle-block`,
   profileGen:(id:string)=>`${url}/users/${id}/toggle-dashboard`,
+  // Payroll (Phase 1: salary rules, CTC structures, revisions)
+  payrollSettings:`${url}/payroll/settings`,
+  payrollPreview:`${url}/payroll/structures/preview`,
+  payrollEmployees:`${url}/payroll/employees`,
+  payrollEmployee:(id:string)=>`${url}/payroll/employees/${id}`,
+  payrollStructures:`${url}/payroll/structures`,
+  payrollStructure:(id:string)=>`${url}/payroll/structures/${id}`,
+  payrollApproveStructure:(id:string)=>`${url}/payroll/structures/${id}/approve`,
+  payrollCancelStructure:(id:string)=>`${url}/payroll/structures/${id}/cancel`,
+  payrollRevisions:`${url}/payroll/revisions`,
   // Lead filters
   suggestSourceCampaigns:`${url}/leads/source-campaigns/suggest`,
   // Employee onboarding (staff)
@@ -101,6 +111,7 @@ addNewLevel: `${url}/level`,
 
   // enrolled leads (students imported from Upskillab)
   enrolledLeads:`${url}/enrolled-leads`,
+  enrolledLeadsWhatsapp:`${url}/enrolled-leads/whatsapp`,
   enrolledLeadsMeta:`${url}/enrolled-leads/meta`,
   enrolledLead:(id:string)=>`${url}/enrolled-leads/${id}`,
   enrolledLeadActivity:(id:string)=>`${url}/enrolled-leads/${id}/activity`,

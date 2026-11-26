@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   DownloadCloud,
+  FileSpreadsheet,
   Filter,
   GraduationCap,
   History,
@@ -13,6 +15,7 @@ import {
   PhoneIncoming,
   Loader2,
   Mail,
+  MessageSquare,
   Phone,
   RefreshCw,
   Search,
@@ -24,6 +27,12 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -43,6 +52,7 @@ import { getDataHandlerWithToken, postDataHandlerWithToken } from '@/config/serv
 import { Avatar, KpiCard, KpiGrid, StageBadge, Tag } from '@/components/reports/ReportUI';
 import { ActiveBadge, BatchStatusPill, EnrolledLeadDetailDialog, startEnrolledCall } from '@/components/enrolled/EnrolledLeadDetailDialog';
 import { EnrolledCallData, EnrolledCallFeedbackModal } from '@/components/enrolled/EnrolledCallFeedbackModal';
+import { SendWhatsAppModal } from '@/components/whatsapp/SendWhatsAppModal';
 import {
   ACTION_LABEL,
   ENROLLED_CALL_SAVED_EVENT,
@@ -169,6 +179,10 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
 
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [selectedRecords, setSelectedRecords] = useState<EnrolledLead[]>([]);
+  const [exportingAll, setExportingAll] = useState(false);
+  const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
+  const [whatsAppCampaignSent, setWhatsAppCampaignSent] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTo, setAssignTo] = useState('');
   const [stageOpen, setStageOpen] = useState(false);
@@ -384,8 +398,15 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
     }
   };
 
-  const toggleSelect = (id: string) =>
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const toggleSelect = (lead: EnrolledLead) => {
+    const isSelected = selected.includes(lead._id);
+    setSelected((prev) => (isSelected ? prev.filter((id) => id !== lead._id) : [...prev, lead._id]));
+    setSelectedRecords((prev) => (
+      isSelected
+        ? prev.filter((item) => item._id !== lead._id)
+        : prev.some((item) => item._id === lead._id) ? prev : [...prev, lead]
+    ));
+  };
   const allOnPageSelected = leads.length > 0 && leads.every((l) => selected.includes(l._id));
   const someOnPageSelected = !allOnPageSelected && leads.some((l) => selected.includes(l._id));
   // Selection persists across pages and filter changes (pick students from
@@ -395,12 +416,136 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
   const toggleSelectPage = () => {
     const pageIds = leads.map((l) => l._id);
     // Unticking the header resets the whole selection (every page / filter).
-    setSelected((prev) => (allOnPageSelected ? [] : [...new Set([...prev, ...pageIds])]));
+    if (allOnPageSelected) {
+      setSelected([]);
+      setSelectedRecords([]);
+    } else {
+      setSelected((prev) => [...new Set([...prev, ...pageIds])]);
+      setSelectedRecords((prev) => [
+        ...prev,
+        ...leads.filter((lead) => !prev.some((item) => item._id === lead._id)),
+      ]);
+    }
   };
   const exitSelect = () => {
     setSelectMode(false);
     setSelected([]);
+    setSelectedRecords([]);
   };
+
+  const exportStudents = (students: EnrolledLead[], scope: string) => {
+    if (!students.length) {
+      toast({ title: 'No data', description: 'There are no enrolled students to export.', variant: 'destructive' });
+      return;
+    }
+    const headers = [
+      'Student ID', 'Name', 'Username', 'Email', 'Mobile', 'Student Type',
+      'Courses', 'Batches', 'Batch Statuses', 'Amount Paid', 'Balance Due',
+      'Stage', 'Status', 'Active', 'Enrolled At', 'Assigned To', 'Last Activity',
+    ];
+    const quote = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = students.map((student) => [
+      student.studentId,
+      student.fullName || student.username,
+      student.username,
+      student.email,
+      student.mobileNumber,
+      student.studentType,
+      student.courses?.join('; '),
+      student.batches?.join('; '),
+      student.batchStatuses?.join('; '),
+      student.paymentSummary?.amountPaid,
+      student.paymentSummary?.balanceDue,
+      student.stageName,
+      student.status,
+      student.isActive ? 'Yes' : 'No',
+      student.studentCreatedAt,
+      student.assignedTo?.name,
+      student.lastActivityAt,
+    ]);
+    const csv = `\uFEFF${[headers, ...rows].map((row) => row.map(quote).join(',')).join('\r\n')}`;
+    const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `enrolled_students_${scope}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+    toast({ title: 'Export complete', description: `Exported ${students.length} enrolled students.` });
+  };
+
+  const exportAllFilteredStudents = async () => {
+    try {
+      setExportingAll(true);
+      const params: Record<string, any> = {};
+      const currentFilters = { ...filters, search: searchInput.trim() };
+      (Object.keys(currentFilters) as (keyof typeof currentFilters)[]).forEach((key) => {
+        const value = currentFilters[key];
+        if (value && value !== ALL) params[key] = value;
+      });
+
+      const firstPage = await getDataHandlerWithToken(
+        ApiConfig.enrolledLeads,
+        { ...params, page: 1, limit: 1000 },
+        null,
+        true,
+      );
+      const students: EnrolledLead[] = firstPage?.data || [];
+      const totalPages = Math.max(1, firstPage?.totalPages || 1);
+      for (let currentPage = 2; currentPage <= totalPages; currentPage += 1) {
+        const response = await getDataHandlerWithToken(
+          ApiConfig.enrolledLeads,
+          { ...params, page: currentPage, limit: 1000 },
+          null,
+          true,
+        );
+        students.push(...(response?.data || []));
+      }
+      exportStudents(students, 'all');
+    } catch (error) {
+      toast({ title: 'Export failed', description: unwrapError(error, 'Failed to export enrolled students'), variant: 'destructive' });
+    } finally {
+      setExportingAll(false);
+    }
+  };
+
+  // Same flow as the Leads page: SendWhatsAppModal shows live progress itself.
+  // Once a campaign was started, closing the modal clears the selection and
+  // refreshes the list (like assign / change stage).
+  const handleWhatsAppSend = () => setWhatsAppCampaignSent(true);
+
+  const handleWhatsAppModalChange = (open: boolean) => {
+    setWhatsAppModalOpen(open);
+    if (open) {
+      setWhatsAppCampaignSent(false);
+    } else if (whatsAppCampaignSent) {
+      setWhatsAppCampaignSent(false);
+      exitSelect();
+      fetchLeads();
+    }
+  };
+
+  const selectedWhatsAppRecipients = selectedRecords
+    .filter((student) => selected.includes(student._id))
+    .map((student) => ({
+      _id: student._id,
+      name: student.fullName || student.username || '',
+      phone: student.mobileNumber || '',
+      email: student.email || '',
+      city: student.college || '',
+      source: 'enrolled',
+      status: student.status || (student.isActive ? 'active' : 'inactive'),
+      stageId: { _id: student.stageId || '', name: student.stageName || '' },
+      createdAt: student.studentCreatedAt || '',
+      assignedTo: student.assignedTo
+        ? {
+            _id: student.assignedTo._id,
+            name: student.assignedTo.name,
+            email: student.assignedTo.email || '',
+          }
+        : undefined,
+    }));
 
   const submitAssign = async (unassign = false) => {
     if (!unassign && !assignTo) return;
@@ -491,7 +636,7 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
                 {selected.length > selectedOnPage && <span className="ml-1 font-normal text-orange-600/80">({selectedOnPage} on this page)</span>}
               </Badge>
               {selected.length > 0 && (
-                <Button variant="ghost" size="sm" onClick={() => setSelected([])} className="h-8 rounded-lg text-slate-500">
+                <Button variant="ghost" size="sm" onClick={() => { setSelected([]); setSelectedRecords([]); }} className="h-8 rounded-lg text-slate-500">
                   Clear selection
                 </Button>
               )}
@@ -506,6 +651,11 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
               {perms.canUpdate && (
                 <Button variant="outline" onClick={() => setStageOpen(true)} disabled={!selected.length} className="rounded-xl border-slate-200 hover:bg-orange-50 hover:text-orange-600">
                   <TrendingUp className="w-4 h-4 mr-2" /> Change Stage ({selected.length})
+                </Button>
+              )}
+              {perms.canUpdate && (
+                <Button variant="outline" onClick={() => setWhatsAppModalOpen(true)} disabled={!selected.length} className="rounded-xl border-slate-200 hover:bg-green-50 hover:text-green-700">
+                  <MessageSquare className="w-4 h-4 mr-2" /> Send WhatsApp ({selected.length})
                 </Button>
               )}
             </>
@@ -609,6 +759,25 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
             <Button variant="outline" size="sm" onClick={() => { fetchLeads(); fetchMeta(); }} disabled={loading} className="h-9 rounded-xl ml-auto">
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" disabled={loading || exportingAll} className="h-9 rounded-xl">
+                  {exportingAll ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Download className="mr-1.5 h-3.5 w-3.5" />}
+                  Export
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="rounded-xl">
+                <DropdownMenuItem onClick={() => exportStudents(leads, `page_${page}`)} disabled={!leads.length}>
+                  <FileSpreadsheet className="mr-2 h-3.5 w-3.5" /> Export this page ({leads.length})
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => exportStudents(selectedRecords.filter((student) => selected.includes(student._id)), 'selected')} disabled={!selected.length}>
+                  <Users className="mr-2 h-3.5 w-3.5" /> Export selected ({selected.length})
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={exportAllFilteredStudents} disabled={exportingAll || total === 0}>
+                  <Download className="mr-2 h-3.5 w-3.5" /> Export all students ({total})
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           {showFilters && (
@@ -749,12 +918,12 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
                   {leads.map((lead) => (
                     <tr
                       key={lead._id}
-                      onClick={() => (selectMode ? toggleSelect(lead._id) : openDetail(lead._id))}
+                      onClick={() => (selectMode ? toggleSelect(lead) : openDetail(lead._id))}
                       className={cn('border-b border-slate-100 hover:bg-slate-50 cursor-pointer transition-colors', selected.includes(lead._id) && 'bg-orange-50')}
                     >
                       {selectMode && (
                         <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" checked={selected.includes(lead._id)} onChange={() => toggleSelect(lead._id)} className="w-4 h-4 rounded border-slate-300 accent-orange-500" />
+                          <input type="checkbox" checked={selected.includes(lead._id)} onChange={() => toggleSelect(lead)} className="w-4 h-4 rounded border-slate-300 accent-orange-500" />
                         </td>
                       )}
                       <td className="px-3 py-2">
@@ -1034,6 +1203,13 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
         callData={feedbackCall}
       />
 
+      <SendWhatsAppModal
+        open={whatsAppModalOpen}
+        onOpenChange={handleWhatsAppModalChange}
+        selectedLeads={selectedWhatsAppRecipients}
+        recipientType="enrolled"
+        onSendSuccess={handleWhatsAppSend}
+      />
 
       <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
         <DialogContent className="sm:max-w-[460px] rounded-2xl border-slate-200">

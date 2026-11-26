@@ -1,3 +1,11 @@
+import { PayrollPage } from "@/pages/payroll/PayrollPage";
+import { ExitManagementPage } from "@/pages/hr/ExitManagementPage";
+import { EmployeeDocumentsPage } from "@/pages/hr/EmployeeDocumentsPage";
+import { PayrollRunPage } from "@/pages/hr/PayrollRunPage";
+import { ExpensesPage } from "@/pages/hr/ExpensesPage";
+import { SalaryPaymentsPage } from "@/pages/hr/SalaryPaymentsPage";
+import { PayslipsPage } from "@/pages/hr/PayslipsPage";
+import { HrReportsPage } from "@/pages/hr/HrReportsPage";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { PanelLayout } from "@/components/layout/PanelLayout";
 import RoleProtectedRoute from "@/RoleRoute"
@@ -107,6 +115,15 @@ const AppRoutes = () => {
           <Route path="subscriptions" element={<PlaceholderPage title="Subscriptions" />} />
           <Route path="finance" element={<PlaceholderPage title="Finance" />} />
           <Route path="reports" element={<ReportsPage />} />
+          <Route path="payroll" element={<PayrollPage />} />
+          <Route path="hr/exit" element={<ExitManagementPage />} />
+          <Route path="hr/documents" element={<EmployeeDocumentsPage />} />
+          <Route path="hr/salary" element={<PayrollPage />} />
+          <Route path="hr/payroll" element={<PayrollRunPage />} />
+          <Route path="hr/expenses" element={<ExpensesPage />} />
+          <Route path="hr/salary-payments" element={<SalaryPaymentsPage />} />
+          <Route path="hr/payslips" element={<PayslipsPage />} />
+          <Route path="hr/reports" element={<HrReportsPage />} />
           <Route path="security" element={<PlaceholderPage title="Security & Audit" />} />
           <Route path="settings" element={<PlaceholderPage title="System Settings" />} />
           <Route path="user-logs" element={<UserLogsPage/>} />
@@ -165,6 +182,15 @@ const AppRoutes = () => {
           <Route path="leave-requests" element={<LeaveRequestsPage />} />
           <Route path="leave-requests/:leaveId" element={<LeaveRequestsPage />} />
           <Route path="reports" element={<ReportsPage />} />
+          <Route path="payroll" element={<PayrollPage />} />
+          <Route path="hr/exit" element={<ExitManagementPage />} />
+          <Route path="hr/documents" element={<EmployeeDocumentsPage />} />
+          <Route path="hr/salary" element={<PayrollPage />} />
+          <Route path="hr/payroll" element={<PayrollRunPage />} />
+          <Route path="hr/expenses" element={<ExpensesPage />} />
+          <Route path="hr/salary-payments" element={<SalaryPaymentsPage />} />
+          <Route path="hr/payslips" element={<PayslipsPage />} />
+          <Route path="hr/reports" element={<HrReportsPage />} />
           <Route path="targets" element={<TargetsPage />} />
           <Route path="settings" element={<PlaceholderPage title="BD Settings" />} />
         </Route>

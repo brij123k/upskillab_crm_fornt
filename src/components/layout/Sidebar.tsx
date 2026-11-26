@@ -27,6 +27,15 @@ import {
   X,
   ChevronRight,
   GraduationCap,
+  BadgeIndianRupee,
+  Briefcase,
+  ChevronDown,
+  DoorOpen,
+  FolderOpen,
+  Calculator,
+  Receipt,
+  Wallet,
+  FileSpreadsheet,
 } from 'lucide-react';
 import logo from '@/assets/logo.png';
 import { getUser } from "@/auth";
@@ -46,9 +55,25 @@ interface SidebarProps {
   panel: 'admin' | 'bd';
 }
 
-const adminNavItems = [
+type NavItem = { icon: any; label: string; path: string; module: string; children?: NavItem[] };
+
+/** HR dropdown (same pages in both panels). `module` drives visibility in the BD panel. */
+function hrChildren(panel: 'admin' | 'bd'): NavItem[] {
+  return [
+    { icon: Users, label: 'User Management', path: `/${panel}/users`, module: panel === 'admin' ? 'users' : 'user' },
+    { icon: DoorOpen, label: 'Exit Management', path: `/${panel}/hr/exit`, module: 'self' },
+    { icon: FolderOpen, label: 'Employee Documents', path: `/${panel}/hr/documents`, module: 'self' },
+    { icon: BadgeIndianRupee, label: 'Salary & CTC', path: `/${panel}/hr/salary`, module: 'payroll' },
+    { icon: Calculator, label: 'Payroll', path: `/${panel}/hr/payroll`, module: 'payroll_run' },
+    { icon: Receipt, label: 'Expenses', path: `/${panel}/hr/expenses`, module: 'self' },
+    { icon: Wallet, label: 'Salary Payments', path: `/${panel}/hr/salary-payments`, module: 'payroll_payments' },
+    { icon: FileSpreadsheet, label: 'Payslips', path: `/${panel}/hr/payslips`, module: 'self' },
+    { icon: BarChart3, label: 'HR Reports', path: `/${panel}/hr/reports`, module: 'hr_reports' },
+  ];
+}
+
+const adminNavItems: NavItem[] = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/admin', module: 'admin_dashboard' },
-  { icon: Users, label: 'Users & Roles', path: '/admin/users', module: 'users' },
   { icon: FileText, label: 'Leads & Data', path: '/admin/leads', module: 'leads' },
   { icon: GraduationCap, label: 'Enrolled Leads', path: '/admin/enrolled-leads', module: 'enrolled_leads' },
   { icon: Target, label: 'Source Campaigns', path: '/admin/source-campaigns', module: 'source_campaigns' },
@@ -60,13 +85,13 @@ const adminNavItems = [
   { icon: DollarSign, label: 'Subscriptions', path: '/admin/subscriptions', module: 'subscriptions' },
   { icon: FileText, label: 'Task Management', path: '/admin/tasks', module: 'tasks' },
   { icon: BarChart3, label: 'Reports', path: '/admin/reports', module: 'reports' },
+  { icon: Briefcase, label: 'HR', path: '/admin/hr', module: 'hr_group', children: hrChildren('admin') },
   { icon: Target, label: 'Targets', path: '/admin/targets', module: 'targets' },
   { icon: CalendarDays, label: 'Attendance & Policy', path: '/admin/attendance-policy', module: 'attendance' },
 ];
 
-const bdNavItems = [
+const bdNavItems: NavItem[] = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/bd', module: 'bd_dashboard' },
-  { icon: User, label: 'Users', path: '/bd/users', module: 'user' },
   { icon: Target, label: 'Source Campaigns', path: '/bd/source-campaigns', module: 'source_campaigns' },
   { icon: Target, label: 'Leads', path: '/bd/leads', module: 'leads' },
   { icon: GraduationCap, label: 'Enrolled Leads', path: '/bd/enrolled-leads', module: 'enrolled_leads' },
@@ -82,6 +107,7 @@ const bdNavItems = [
   { icon: CalendarDays, label: 'Attendance & Leave', path: '/bd/attendance-leave', module: 'my_leaves' },
   { icon: ClipboardList, label: 'Leave Requests', path: '/bd/leave-requests', module: 'leave_requests' },
   { icon: BarChart3, label: 'Reports', path: '/bd/reports', module: 'reports' },
+  { icon: Briefcase, label: 'HR', path: '/bd/hr', module: 'hr_group', children: hrChildren('bd') },
   { icon: Target, label: 'Targets', path: '/bd/targets', module: 'targets' },
   { icon: Settings, label: 'Settings', path: '/bd/settings', module: 'bd_settings' },
 ];
@@ -101,6 +127,7 @@ export function Sidebar({ panel }: SidebarProps) {
 
   const permissions = JSON.parse(localStorage.getItem("permissions") || "[]");
   const user = getUser();
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   const handleCallCompleted = (data: any) => {
     setCurrentCallBack(null);
@@ -175,6 +202,11 @@ export function Sidebar({ panel }: SidebarProps) {
       if (module === 'payments') return hasPermission(permissions, 'orders', 'read_payment_history');
       if (module === 'loans') return hasPermission(permissions, 'orders', 'read_loans');
       if (module === 'pending_credits') return hasPermission(permissions, 'orders', 'read_pending_credits');
+      if (module === 'self' || module === 'hr_group') return true;
+      if (module === 'payroll') return hasModulePermission(permissions, 'payroll') || hasPermission(permissions, 'user', 'onboarding');
+      if (module === 'payroll_run') return ['read', 'run_payroll', 'approve_payroll', 'manage_payments'].some((a) => hasPermission(permissions, 'payroll', a));
+      if (module === 'payroll_payments') return hasPermission(permissions, 'payroll', 'manage_payments');
+      if (module === 'hr_reports') return hasPermission(permissions, 'hr', 'reports') || hasPermission(permissions, 'payroll', 'reports');
       if (module) return hasModulePermission(permissions, module);
       return true;
     }
@@ -212,8 +244,61 @@ export function Sidebar({ panel }: SidebarProps) {
           <nav className="flex-1 overflow-y-auto py-4 px-3 hide-scrollbar">
             <ul className="space-y-1">
               {navItems.map((item) => {
-                const isActive = location.pathname === item.path || (item.path !== `/${panel}` && location.pathname.startsWith(item.path));
                 if (!shouldShowNavItem(item.module)) return null;
+                if (item.children) {
+                  const children = item.children.filter((c) => shouldShowNavItem(c.module));
+                  if (!children.length) return null;
+                  const childActive = children.some((c) => location.pathname === c.path || location.pathname.startsWith(`${c.path}/`));
+                  const open = openGroups[item.path] ?? childActive;
+                  return (
+                    <li key={item.path} className="relative group">
+                      {isExpanded ? (
+                        <button
+                          type="button"
+                          onClick={() => setOpenGroups((g) => ({ ...g, [item.path]: !open }))}
+                          className={cn(
+                            "relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[14.5px] transition-all duration-200",
+                            childActive ? "text-orange-600 font-semibold" : "text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900"
+                          )}
+                        >
+                          <item.icon className={cn("w-[19px] h-[19px] flex-shrink-0", childActive ? "text-orange-500" : "text-slate-500")} />
+                          <span className="flex-1 whitespace-nowrap text-left">{item.label}</span>
+                          <ChevronDown className={cn("h-4 w-4 transition-transform", open ? "rotate-180" : "")} />
+                        </button>
+                      ) : (
+                        <div className="mx-auto my-1 h-px w-8 bg-slate-200" title={item.label} />
+                      )}
+                      {(open || !isExpanded) && (
+                        <ul className={cn("space-y-0.5", isExpanded && "mt-0.5 ml-3 border-l border-slate-100 pl-2")}>
+                          {children.map((c) => {
+                            const active = location.pathname === c.path || location.pathname.startsWith(`${c.path}/`);
+                            return (
+                              <li key={c.path} className="relative group/child">
+                                <NavLink
+                                  to={c.path}
+                                  className={cn(
+                                    "relative flex items-center gap-2.5 rounded-lg text-[13.5px] transition-all duration-200",
+                                    isExpanded ? "px-2.5 py-2" : "justify-center px-0 py-2.5",
+                                    active ? "bg-orange-50 text-orange-600 font-semibold" : "text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900"
+                                  )}
+                                >
+                                  <c.icon className={cn("w-[17px] h-[17px] flex-shrink-0", active ? "text-orange-500" : "text-slate-400")} />
+                                  {isExpanded && <span className="whitespace-nowrap">{c.label}</span>}
+                                </NavLink>
+                                {!isExpanded && (
+                                  <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 px-2 py-1 bg-slate-800 text-white text-xs rounded-md opacity-0 group-hover/child:opacity-100 pointer-events-none transition-opacity z-50 whitespace-nowrap">
+                                    HR · {c.label}
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                }
+                const isActive = location.pathname === item.path || (item.path !== `/${panel}` && location.pathname.startsWith(item.path));
                 return (
                   <li key={item.path} className="relative group">
                     <NavLink

@@ -28,6 +28,8 @@ import { AddressForm } from './AddressForm';
 import { BankDetailsForm } from './BankDetailsForm';
 import { EducationalDetailsForm } from './EducationalDetailsForm';
 import { DocumentsUpload } from './DocumentUpload';
+import { ComponentSplitEditor, CtcBreakdownTable, splitTotal, useCtcPreview, type SalaryComponent } from './payroll/CtcBreakdown';
+import { hrApi } from '@/lib/hrApi';
 
 const errorMessage = (err: any, fallback: string) => {
   const msg = err?.message ?? err?.data?.message;
@@ -247,7 +249,21 @@ interface ReviewProps {
 const EMPTY_ADDRESS = { addressLine1: '', addressLine2: '', city: '', state: '', country: '', pincode: '' };
 const EMPTY_BANK = { accountHolderName: '', bankName: '', accountNumber: '', ifscCode: '', branchName: '', accountType: '' };
 const EMPTY_DOCS = { aadhaarFront: '', aadhaarBack: '', panCard: '', passbook: '', educationalCertificates: [] as string[] };
-const EMPTY_EMPLOYMENT = { departmentId: '', salary: '', reportingSeniorId: '', poolIds: [] as string[] };
+const EMPTY_EMPLOYMENT = {
+  departmentId: '',
+  /** Annual CTC (₹) – split into the salary breakup by the payroll rules. */
+  annualCtc: '',
+  salaryEffectiveFrom: '',
+  ptState: '',
+  pfApplicable: true,
+  tdsMonthly: '',
+  /** Optional insurance premium per year. */
+  insuranceAnnual: '',
+  /** Salary structure template chosen at approval (values stay editable). */
+  salaryTemplateId: '',
+  reportingSeniorId: '',
+  poolIds: [] as string[],
+};
 
 const idOf = (v: any) => (v && typeof v === 'object' ? v._id : v) || '';
 
@@ -289,8 +305,11 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
           documents: { ...EMPTY_DOCS, ...(p.documents || {}) },
         });
         setEmployment({
+          ...EMPTY_EMPLOYMENT,
           departmentId: idOf(p.departmentId),
-          salary: p.salary ? String(p.salary) : '',
+          annualCtc: p.salary ? String(Number(p.salary) * 12) : '',
+          salaryEffectiveFrom: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+          ptState: p.currentAddress?.state || p.address?.state || '',
           reportingSeniorId: idOf(p.reportingSeniorId),
           poolIds: (p.poolIds || []).map(idOf).filter(Boolean),
         });
@@ -329,18 +348,64 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
     return opts;
   }, [deptUsers, users, user?._id]);
 
+  const [salaryTemplates, setSalaryTemplates] = useState<any[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    hrApi.get('/payroll/templates').then((t: any) => setSalaryTemplates(Array.isArray(t) ? t : [])).catch(() => setSalaryTemplates([]));
+  }, [open]);
+  const [customSplit, setCustomSplit] = useState<SalaryComponent[] | null>(null);
+  useEffect(() => {
+    if (open) setCustomSplit(null);
+  }, [open]);
+  const chooseTemplate = (id: string) => {
+    const t = salaryTemplates.find((x) => x._id === id);
+    setCustomSplit(null);
+    setEmployment((x) => ({
+      ...x,
+      salaryTemplateId: id === '__none' ? '' : id,
+      ...(t
+        ? {
+            annualCtc: t.defaultAnnualCtc ? String(t.defaultAnnualCtc) : x.annualCtc,
+            pfApplicable: t.pfApplicable !== false,
+            tdsMonthly: t.tdsMonthly ? String(t.tdsMonthly) : '',
+            insuranceAnnual: t.insuranceAnnual ? String(t.insuranceAnnual) : '',
+            ptState: x.ptState || t.ptState || '',
+          }
+        : {}),
+    }));
+  };
+
+  const ctcPreview = useCtcPreview(
+    open && Number(employment.annualCtc) > 0
+      ? {
+          annualCtc: Number(employment.annualCtc),
+          // PT hidden for now: ptState: employment.ptState.trim() || undefined,
+          pfApplicable: employment.pfApplicable,
+          tdsMonthly: Number(employment.tdsMonthly) || 0,
+          insuranceAnnual: Number(employment.insuranceAnnual) || 0,
+          ...(employment.salaryTemplateId ? { templateId: employment.salaryTemplateId } : {}),
+          ...(customSplit && splitTotal(customSplit) === 100 ? { customComponents: customSplit } : {}),
+        }
+      : null,
+  );
+
   const approve = async () => {
     if (!user) return;
     const missing = !employment.departmentId
       ? 'department'
-      : !(Number(employment.salary) > 0)
-        ? 'CTC'
+      : !(Number(employment.annualCtc) > 0)
+        ? 'annual CTC'
         : !employment.reportingSeniorId
           ? 'reporting senior'
           : null;
     if (missing) {
       setTab('employment');
       toast.error(`Please choose the ${missing} before approving`);
+      return;
+    }
+    if (customSplit && splitTotal(customSplit) !== 100) {
+      setTab('employment');
+      toast.error('The salary split must add up to 100%');
       return;
     }
     const pdErr = validatePersonalDetails(form.personalDetails);
@@ -356,7 +421,14 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
         {
           activateUser,
           departmentId: employment.departmentId,
-          salary: Number(employment.salary),
+          annualCtc: Number(employment.annualCtc),
+          ...(employment.salaryEffectiveFrom ? { salaryEffectiveFrom: employment.salaryEffectiveFrom } : {}),
+          // PT hidden for now: ...(employment.ptState.trim() ? { ptState: employment.ptState.trim() } : {}),
+          pfApplicable: employment.pfApplicable,
+          tdsMonthly: Number(employment.tdsMonthly) || 0,
+          insuranceAnnual: Number(employment.insuranceAnnual) || 0,
+          ...(employment.salaryTemplateId ? { salaryTemplateId: employment.salaryTemplateId } : {}),
+          ...(customSplit ? { customComponents: customSplit } : {}),
           reportingSeniorId: employment.reportingSeniorId,
           poolIds: employment.poolIds,
           ...(form.profileImage ? { profileImage: form.profileImage } : {}),
@@ -404,7 +476,7 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
   const canApprove = info?.status === 'submitted';
   const disabled = !!busy || loading;
   const tabCls = 'data-[state=active]:bg-orange-500 data-[state=active]:text-white rounded-lg px-3 py-1.5 text-sm font-medium';
-  const employmentReady = !!employment.departmentId && Number(employment.salary) > 0 && !!employment.reportingSeniorId;
+  const employmentReady = !!employment.departmentId && Number(employment.annualCtc) > 0 && !!employment.reportingSeniorId;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -475,18 +547,18 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
                         </Select>
                       </div>
                       <div className="space-y-1.5">
-                        <Label>Monthly CTC (₹) <span className="text-red-500">*</span></Label>
+                        <Label>Annual CTC (₹) <span className="text-red-500">*</span></Label>
                         <Input
                           type="number"
                           min={0}
                           className="h-10"
-                          value={employment.salary}
-                          onChange={(e) => setEmployment((x) => ({ ...x, salary: e.target.value }))}
-                          placeholder="e.g. 25000"
+                          value={employment.annualCtc}
+                          onChange={(e) => setEmployment((x) => ({ ...x, annualCtc: e.target.value }))}
+                          placeholder="e.g. 600000"
                           disabled={disabled}
                         />
-                        {Number(employment.salary) > 0 && (
-                          <p className="text-xs text-slate-500">≈ ₹{(Number(employment.salary) * 12).toLocaleString('en-IN')} per year</p>
+                        {Number(employment.annualCtc) > 0 && (
+                          <p className="text-xs text-slate-500">≈ ₹{Math.round(Number(employment.annualCtc) / 12).toLocaleString('en-IN')} per month</p>
                         )}
                       </div>
                       <div className="space-y-1.5 md:col-span-2">
@@ -503,6 +575,62 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
                           onClear={() => setEmployment((e) => ({ ...e, reportingSeniorId: '' }))}
                           triggerClassName="h-10"
                         />
+                      </div>
+                      <div className="md:col-span-2 rounded-xl border border-orange-100 bg-orange-50/40 p-3">
+                        <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-orange-700">Salary terms</p>
+                        <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <Label className="text-xs">Salary structure</Label>
+                            <Select value={employment.salaryTemplateId || '__none'} onValueChange={chooseTemplate} disabled={disabled}>
+                              <SelectTrigger className="h-9 bg-white"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__none">None – company salary rules</SelectItem>
+                                {salaryTemplates.map((t) => <SelectItem key={t._id} value={t._id}>{t.name}{t.defaultAnnualCtc ? ` · ₹${Number(t.defaultAnnualCtc).toLocaleString('en-IN')}` : ''}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                            <p className="text-[11px] text-slate-500">Fills CTC, PF, TDS and insurance – you can still change them.</p>
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Insurance (₹/year) – optional</Label>
+                            <Input type="number" min={0} className="h-9 bg-white" value={employment.insuranceAnnual} placeholder="0" disabled={disabled}
+                              onChange={(e) => setEmployment((x) => ({ ...x, insuranceAnnual: e.target.value }))} />
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          <div className="space-y-1">
+                            <Label className="text-xs">Salary effective from</Label>
+                            <Input type="date" className="h-9 bg-white" value={employment.salaryEffectiveFrom} disabled={disabled}
+                              onChange={(e) => setEmployment((x) => ({ ...x, salaryEffectiveFrom: e.target.value }))} />
+                          </div>
+                          {/* Professional Tax – hidden for now
+                          <div className="space-y-1">
+                            <Label className="text-xs">State (Professional Tax)</Label>
+                            <Input className="h-9 bg-white" value={employment.ptState} placeholder="e.g. Maharashtra" disabled={disabled}
+                              onChange={(e) => setEmployment((x) => ({ ...x, ptState: e.target.value }))} />
+                          </div>
+                          */}
+                          <div className="space-y-1">
+                            <Label className="text-xs">Monthly TDS (₹)</Label>
+                            <Input type="number" min={0} className="h-9 bg-white" value={employment.tdsMonthly} placeholder="0" disabled={disabled}
+                              onChange={(e) => setEmployment((x) => ({ ...x, tdsMonthly: e.target.value }))} />
+                          </div>
+                          <label className="flex items-end gap-2 pb-2 text-sm text-slate-700">
+                            <Checkbox checked={employment.pfApplicable} disabled={disabled}
+                              onCheckedChange={(v) => setEmployment((x) => ({ ...x, pfApplicable: v === true }))} />
+                            PF applicable
+                          </label>
+                        </div>
+                        {!employment.pfApplicable && !Number(employment.tdsMonthly) && (
+                          <p className="mt-2 text-[11px] text-amber-700">PF not opted – automatic TDS (2% of gross) will be deducted.</p>
+                        )}
+                      </div>
+                      <div className="md:col-span-2">
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">CTC breakup</p>
+                        <div className="mb-3">
+                          <ComponentSplitEditor base={ctcPreview.data?.components} value={customSplit} onChange={setCustomSplit} />
+                        </div>
+                        <CtcBreakdownTable breakup={ctcPreview.data} loading={ctcPreview.loading} />
+                        {ctcPreview.error && <p className="mt-1 text-xs text-red-600">{ctcPreview.error}</p>}
                       </div>
                       <div className="space-y-1.5 md:col-span-2">
                         <Label>Pools <span className="text-xs font-normal text-slate-400">(optional)</span></Label>

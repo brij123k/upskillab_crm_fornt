@@ -150,6 +150,31 @@ export const modulesConfig: Record<string, ModuleConfig> = {
       { id: 'approve', label: 'Approve / Reject Leave' },
     ]
   },
+  payroll: {
+    id: 'payroll',
+    label: 'Payroll & CTC',
+    actions: [
+      { id: 'read', label: 'View salaries & CTC breakup' },
+      { id: 'manage_settings', label: 'Edit salary rules (components, PF, ESI, PT)' },
+      { id: 'manage_structures', label: 'Create salary structures, templates & revisions' },
+      { id: 'approve_structures', label: 'Approve salary structures & increments' },
+      { id: 'run_payroll', label: 'Payroll: monthly calculation, review & adjustments' },
+      { id: 'approve_payroll', label: 'Payroll: approve / reject monthly payroll' },
+      { id: 'manage_payments', label: 'Salary payments: approve, change, mark paid, manual incentive' },
+      { id: 'payslips', label: 'Generate payslips & view every payslip' },
+      { id: 'reports', label: 'Payroll report' },
+    ]
+  },
+  hr: {
+    id: 'hr',
+    label: 'HR (exit, documents, expenses)',
+    actions: [
+      { id: 'approve_exit', label: 'Approve / reject exit requests (deactivates the account)' },
+      { id: 'manage_documents', label: 'Upload employee documents for everyone' },
+      { id: 'manage_expenses', label: 'Approve / reject expenses and mark them paid' },
+      { id: 'reports', label: 'Employee report' },
+    ]
+  },
   reports: {
     id: 'reports',
     label: 'Reports & Analytics',

@@ -32,7 +32,6 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
-import { LeadType } from '@/types/lead';
 import { getDataHandlerWithToken, postDataHandlerWithToken, postDataHandlerWithTokenFormData } from '@/config/services';
 import ApiConfig from '@/config/apiConfig';
 import { connectCallSocket } from '@/config/callSocket';
@@ -71,8 +70,25 @@ interface VariableConfig {
 interface SendWhatsAppModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  selectedLeads: LeadType[];
+  selectedLeads: WhatsAppRecipient[];
+  recipientType?: 'lead' | 'enrolled';
   onSendSuccess: (campaignId: string) => void;
+}
+
+interface WhatsAppRecipient {
+  _id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  city?: string;
+  state?: string;
+  source?: string;
+  status?: string;
+  healthScore?: number;
+  createdAt?: string;
+  stageId?: { _id?: string; name?: string; order?: number };
+  poolId?: { _id?: string; name?: string } | string;
+  assignedTo?: { _id?: string; name?: string; email?: string; employeeId?: number };
 }
 
 // ==================== CONSTANTS ====================
@@ -112,6 +128,7 @@ export function SendWhatsAppModal({
   open,
   onOpenChange,
   selectedLeads,
+  recipientType = 'lead',
   onSendSuccess,
 }: SendWhatsAppModalProps) {
   // State
@@ -129,7 +146,8 @@ export function SendWhatsAppModal({
   } | null>(null);
   const [headerVariables, setHeaderVariables] = useState<VariableConfig[]>([]);
   const [sending, setSending] = useState(false);
-  const [previewLead] = useState<LeadType | null>(selectedLeads[0] || null);
+  const previewLead: WhatsAppRecipient | null = selectedLeads[0] || null;
+  const recipientNoun = recipientType === 'enrolled' ? 'students' : 'leads';
 
   // Preview modal state
   const [showPreviewModal, setShowPreviewModal] = useState(false);
@@ -157,6 +175,14 @@ export function SendWhatsAppModal({
   // Socket ref
   const socketRef = useRef<any>(null);
   const campaignIdRef = useRef<string>('');
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
 
   // Load templates
   useEffect(() => {
@@ -179,12 +205,14 @@ export function SendWhatsAppModal({
       setCampaignId('');
       campaignIdRef.current = '';
       setShowPreviewModal(false);
+      stopPolling();
     }
-  }, [open]);
+  }, [open, stopPolling]);
 
   // Cleanup socket
   useEffect(() => {
     return () => {
+      stopPolling();
       if (socketRef.current) {
         socketRef.current.off('campaign-progress');
         socketRef.current.off('campaign-completed');
@@ -384,22 +412,54 @@ export function SendWhatsAppModal({
     setIsCompleted(true);
   }, []);
 
+  // Fallback: socket events can be missed (a 1-recipient campaign often
+  // finishes before the listeners are attached, or the socket reconnects), so
+  // poll the campaign status until it finishes.
+  const pollCampaignStatus = useCallback(async (id: string) => {
+    try {
+      const res = await getDataHandlerWithToken(
+        ApiConfig.getCompaignlogs(id),
+        { page: 1, limit: 1 },
+        null,
+        true,
+      );
+      const c = res?.campaign;
+      if (!c || id !== campaignIdRef.current) return;
+      const done = ['COMPLETED', 'PARTIAL', 'FAILED'].includes(c.status);
+      setProgress(prev => ({
+        ...(prev || {}),
+        status: done ? c.status : 'PROCESSING',
+        totalRecipients: c.totalRecipients ?? prev?.totalRecipients ?? 0,
+        sentCount: c.success || 0,
+        failedCount: c.failed || 0,
+        pendingCount: c.pending || 0,
+      }));
+      if (done) {
+        setIsCompleted(true);
+        stopPolling();
+      }
+    } catch {
+      // keep polling; the socket may still deliver the result
+    }
+  }, [stopPolling]);
+
+  const startPolling = useCallback((id: string) => {
+    stopPolling();
+    pollRef.current = setInterval(() => pollCampaignStatus(id), 3000);
+    // first check soon, small campaigns finish almost immediately
+    setTimeout(() => pollCampaignStatus(id), 800);
+  }, [pollCampaignStatus, stopPolling]);
+
+  useEffect(() => {
+    if (isCompleted) stopPolling();
+  }, [isCompleted, stopPolling]);
+
   const setupSocketListeners = useCallback((campaignId: string) => {
     campaignIdRef.current = campaignId;
 
-    const socket = connectCallSocket({
-      onCallCompleted: (data: any) => {
-        if (data.campaignId === campaignIdRef.current) {
-          handleCampaignProgress(data);
-        }
-      },
-      onCallBackReceived: (data: any) => {
-        console.log('📞 Callback received:', data);
-      },
-      onUnknownCall: (data: any) => {
-        console.log('❓ Unknown call:', data);
-      },
-    });
+    // Reuse the shared socket without replacing the Sidebar's call handlers
+    // (passing call handlers here used to break the call-feedback popup).
+    const socket = connectCallSocket({});
 
     socketRef.current = socket;
 
@@ -432,7 +492,7 @@ export function SendWhatsAppModal({
       return;
     }
 
-    if (!confirm(`Send this WhatsApp template to ${selectedLeads.length} selected leads?`)) {
+    if (!confirm(`Send this WhatsApp template to ${selectedLeads.length} selected ${recipientNoun}?`)) {
       return;
     }
 
@@ -441,9 +501,13 @@ export function SendWhatsAppModal({
       const requestData: any = {
         from: fromNumber,
         templateName: selectedTemplate.name,
-        leadIds: selectedLeads.map(lead => lead._id),
         variables: variableConfigs,
       };
+      if (recipientType === 'enrolled') {
+        requestData.enrolledLeadIds = selectedLeads.map(lead => lead._id);
+      } else {
+        requestData.leadIds = selectedLeads.map(lead => lead._id);
+      }
 
       if (headerConfig) {
         requestData.header = { type: headerConfig.type };
@@ -457,7 +521,10 @@ export function SendWhatsAppModal({
         if (headerVariables.length > 0) requestData.headerVariables = headerVariables;
       }
 
-      const response = await postDataHandlerWithToken(ApiConfig.bulkWhatsappSend, requestData, true);
+      const endpoint = recipientType === 'enrolled'
+        ? ApiConfig.enrolledLeadsWhatsapp
+        : ApiConfig.bulkWhatsappSend;
+      const response = await postDataHandlerWithToken(endpoint, requestData, true);
       
       toast({ title: 'Success', description: response.message || 'Campaign created successfully' });
       
@@ -466,14 +533,16 @@ export function SendWhatsAppModal({
       campaignIdRef.current = newCampaignId;
       
       setupSocketListeners(newCampaignId);
+      startPolling(newCampaignId);
       
       setShowProgress(true);
+      const recipientCount = Number(response.totalRecipients) || selectedLeads.length;
       setProgress({
         status: 'PROCESSING',
-        totalRecipients: selectedLeads.length,
+        totalRecipients: recipientCount,
         sentCount: 0,
         failedCount: 0,
-        pendingCount: selectedLeads.length,
+        pendingCount: recipientCount,
       });
       setIsCompleted(false);
       
@@ -481,7 +550,7 @@ export function SendWhatsAppModal({
     } catch (error: any) {
       toast({
         title: 'Error',
-        description: error.response?.data?.message || 'Failed to send WhatsApp messages',
+        description: error?.message || error?.response?.data?.message || 'Failed to send WhatsApp messages',
         variant: 'destructive',
       });
     } finally {
@@ -583,7 +652,7 @@ const renderPreviewContent = () => {
                 <div className="text-sm text-slate-500 flex items-center gap-3 mt-1">
                   <span className="flex items-center gap-1.5">
                     <Users className="w-4 h-4" />
-                    <strong>{selectedLeads.length}</strong> leads selected
+                    <strong>{selectedLeads.length}</strong> {recipientNoun} selected
                   </span>
                   <span className="text-slate-300">|</span>
                   <span className="flex items-center gap-1.5">
@@ -1027,7 +1096,7 @@ const renderPreviewContent = () => {
                       {sending ? (
                         <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</>
                       ) : (
-                        <><Send className="mr-2 h-4 w-4" /> Send to {selectedLeads.length} leads</>
+                        <><Send className="mr-2 h-4 w-4" /> Send to {selectedLeads.length} {recipientNoun}</>
                       )}
                     </Button>
                   </div>
@@ -1042,7 +1111,7 @@ const renderPreviewContent = () => {
               <div className="flex items-center gap-2 text-sm text-slate-500">
                 <Users className="w-4 h-4" />
                 <span>
-                  Sending to <strong className="text-slate-700">{selectedLeads.length}</strong> leads
+                  Sending to <strong className="text-slate-700">{selectedLeads.length}</strong> {recipientNoun}
                   {selectedTemplate && (
                     <> using <strong className="text-slate-700">{selectedTemplate.name}</strong></>
                   )}
