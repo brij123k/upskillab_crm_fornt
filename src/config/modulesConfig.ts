@@ -62,7 +62,8 @@ export const modulesConfig: Record<string, ModuleConfig> = {
       { id: 'status', label: 'Change User Status' },
       { id: 'block', label: 'Block/Unblock User' },
       { id: 'user_activity', label: 'View User Activity' },
-      { id: 'onboarding', label: 'Employee Onboarding (HR) – manage all users' },
+      { id: 'onboarding', label: 'Employee Onboarding (links, review, approve)' },
+      { id: 'all_users', label: 'HR All Users – above permissions work on every user (without it: only users under them)' },
       // { id: 'password_reset', label: 'Reset Password' }
     ]
   },
@@ -167,8 +168,9 @@ export const modulesConfig: Record<string, ModuleConfig> = {
   },
   hr: {
     id: 'hr',
-    label: 'HR (exit, documents, expenses)',
+    label: 'HR (dashboard, exit, documents, expenses)',
     actions: [
+      { id: 'dashboard', label: 'HR Dashboard' },
       { id: 'approve_exit', label: 'Approve / reject exit requests (deactivates the account)' },
       { id: 'manage_documents', label: 'Upload employee documents for everyone' },
       { id: 'manage_expenses', label: 'Approve / reject expenses and mark them paid' },

@@ -60,6 +60,7 @@ type NavItem = { icon: any; label: string; path: string; module: string; childre
 /** HR dropdown (same pages in both panels). `module` drives visibility in the BD panel. */
 function hrChildren(panel: 'admin' | 'bd'): NavItem[] {
   return [
+    { icon: LayoutDashboard, label: 'Dashboard', path: `/${panel}/hr/dashboard`, module: 'hr_dashboard' },
     { icon: Users, label: 'User Management', path: `/${panel}/users`, module: panel === 'admin' ? 'users' : 'user' },
     { icon: DoorOpen, label: 'Exit Management', path: `/${panel}/hr/exit`, module: 'self' },
     { icon: FolderOpen, label: 'Employee Documents', path: `/${panel}/hr/documents`, module: 'self' },
@@ -206,6 +207,7 @@ export function Sidebar({ panel }: SidebarProps) {
       if (module === 'payroll') return hasModulePermission(permissions, 'payroll') || hasPermission(permissions, 'user', 'onboarding');
       if (module === 'payroll_run') return ['read', 'run_payroll', 'approve_payroll', 'manage_payments'].some((a) => hasPermission(permissions, 'payroll', a));
       if (module === 'payroll_payments') return hasPermission(permissions, 'payroll', 'manage_payments');
+      if (module === 'hr_dashboard') return hasPermission(permissions, 'hr', 'dashboard');
       if (module === 'hr_reports') return hasPermission(permissions, 'hr', 'reports') || hasPermission(permissions, 'payroll', 'reports');
       if (module) return hasModulePermission(permissions, module);
       return true;

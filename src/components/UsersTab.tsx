@@ -40,7 +40,7 @@ import { CreateProfileModal } from './CreateProfileModal';
 import { ViewUserProfileModal } from './ViewUserProfileModal';
 import { EditUserModal } from './EditUserModal';
 import { OnboardingLinkModal, OnboardingReviewModal, OnboardingBadge } from './OnboardingModals';
-import { canManageOnboarding } from '@/utils/permissions';
+import { canManageOnboarding, canUserAction } from '@/utils/permissions';
 import { Link2, ClipboardCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
@@ -104,6 +104,11 @@ export function UsersTab({
   const hasMountedRef = useRef(false);
   const navigate = useNavigate();
   const onboardingAllowed = canManageOnboarding();
+  // user:* actions; the backend limits them to the team unless the user has "HR All Users"
+  const canUpdate = canUserAction('update');
+  const canChangeStatus = canUserAction('status');
+  const canBlock = canUserAction('block');
+  const canViewActivity = canUserAction('user_activity');
 
   // Filter users
   const matchesText = (user: UserType, raw: string) => {
@@ -351,7 +356,7 @@ const formatJoinedDate = (dateString: string) => {
       <Card className="rounded-xl border-slate-200 shadow-sm overflow-hidden">
   <CardHeader className="flex flex-row items-center justify-between pb-3 border-b border-slate-100 px-6 py-4">
     <CardTitle className="text-base font-semibold text-slate-800">
-      All Users ({filteredUsers.length})
+      {canUserAction('all_users') ? 'All Users' : 'My Team'} ({filteredUsers.length})
       {loading && <Loader2 className="w-3 h-3 inline animate-spin ml-2 text-slate-400" />}
     </CardTitle>
     <div className="relative">
@@ -514,9 +519,11 @@ const formatJoinedDate = (dateString: string) => {
                       <DropdownMenuItem onClick={() => handleViewProfileClick(user)} className="text-sm">
                         <Eye className="mr-2 h-3.5 w-3.5" /> View Profile
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => handleEditClick(user)} className="text-sm">
-                        <Edit className="mr-2 h-3.5 w-3.5" /> Edit User
-                      </DropdownMenuItem>
+                      {canUpdate && (
+                        <DropdownMenuItem onClick={() => handleEditClick(user)} className="text-sm">
+                          <Edit className="mr-2 h-3.5 w-3.5" /> Edit User
+                        </DropdownMenuItem>
+                      )}
                       {onboardingAllowed && (
                         <>
                           <DropdownMenuItem onClick={() => { setSelectedUser(user); setOnboardingLinkOpen(true); }} className="text-sm">
@@ -531,16 +538,20 @@ const formatJoinedDate = (dateString: string) => {
                           </DropdownMenuItem>
                         </>
                       )}
-                      <DropdownMenuItem onClick={() => navigate(`/admin/user-activity/${user._id}`)} className="text-sm">
-                        <Activity className="mr-2 h-3.5 w-3.5" /> View Activity
-                      </DropdownMenuItem>
+                      {canViewActivity && (
+                        <DropdownMenuItem onClick={() => navigate(`/admin/user-activity/${user._id}`)} className="text-sm">
+                          <Activity className="mr-2 h-3.5 w-3.5" /> View Activity
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem onClick={() => navigate(`/admin/attendance/${user._id}`)} className="text-sm">
                         <CalendarDays className="mr-2 h-3.5 w-3.5" /> View Attendance
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => { setSelectedUser(user); setSelectedStatus(user.status); setStatusModalOpen(true); }} className="text-sm">
-                        {user.status === 'active' ? <CheckCircle className="mr-2 h-3.5 w-3.5" /> : <Clock className="mr-2 h-3.5 w-3.5" />}
-                        Change Status
-                      </DropdownMenuItem>
+                      {canChangeStatus && (
+                        <DropdownMenuItem onClick={() => { setSelectedUser(user); setSelectedStatus(user.status); setStatusModalOpen(true); }} className="text-sm">
+                          {user.status === 'active' ? <CheckCircle className="mr-2 h-3.5 w-3.5" /> : <Clock className="mr-2 h-3.5 w-3.5" />}
+                          Change Status
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         onClick={() => handleAssignIVR(user)}
                         disabled={user.IVREnabled === true}
@@ -549,16 +560,18 @@ const formatJoinedDate = (dateString: string) => {
                         <Phone className="mr-2 h-3.5 w-3.5" />
                         {user.IVREnabled ? "IVR Enabled" : "Assign IVR"}
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => handleToggleBlock(user._id)} className="text-sm">
-                        {user.isBlocked ? (
-                          <CheckCircle className="mr-2 h-3.5 w-3.5 text-emerald-600" />
-                        ) : (
-                          <Ban className="mr-2 h-3.5 w-3.5 text-red-600" />
-                        )}
-                        <span className={user.isBlocked ? "text-emerald-600" : "text-red-600"}>
-                          {user.isBlocked ? 'Unblock User' : 'Block User'}
-                        </span>
-                      </DropdownMenuItem>
+                      {canBlock && (
+                        <DropdownMenuItem onClick={() => handleToggleBlock(user._id)} className="text-sm">
+                          {user.isBlocked ? (
+                            <CheckCircle className="mr-2 h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <Ban className="mr-2 h-3.5 w-3.5 text-red-600" />
+                          )}
+                          <span className={user.isBlocked ? "text-emerald-600" : "text-red-600"}>
+                            {user.isBlocked ? 'Unblock User' : 'Block User'}
+                          </span>
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem onClick={() => toast.info("Password reset feature coming soon")} className="text-sm">
                         <Key className="mr-2 h-3.5 w-3.5" /> Reset Password
                       </DropdownMenuItem>

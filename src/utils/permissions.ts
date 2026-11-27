@@ -39,16 +39,22 @@ export function hasPermission(
 
 
 /**
- * Employee onboarding (links, review, approve) is limited to Admin and roles
- * granted `user:onboarding` (e.g. HR). Mirrors UserLogic.hasFullUserAccess.
+ * A `user:<action>` check for the User Management screens (Admin always
+ * passes). Which users it applies to is decided by the backend: everyone
+ * with `user:all_users` ("HR All Users"), otherwise only the user's team.
  */
-export function canManageOnboarding(): boolean {
+export function canUserAction(action: string): boolean {
   try {
     const user = JSON.parse(localStorage.getItem('user') || 'null');
     if (user?.role?.name === 'Admin' || user?.role?.isSuperAdmin) return true;
     const permissions = JSON.parse(localStorage.getItem('permissions') || '[]');
-    return hasPermission(permissions, 'user', 'onboarding');
+    return hasPermission(permissions, 'user', action);
   } catch {
     return false;
   }
+}
+
+/** Employee onboarding (links, review, approve): Admin or `user:onboarding`. Mirrors UserLogic.canManageOnboarding. */
+export function canManageOnboarding(): boolean {
+  return canUserAction('onboarding');
 }

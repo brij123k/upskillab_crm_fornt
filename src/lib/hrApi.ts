@@ -107,7 +107,7 @@ export function downloadCsv(filename: string, headersRow: string[], rows: (strin
 export interface HrAccess {
   loaded: boolean;
   isAdmin: boolean;
-  hr: { approveExit: boolean; manageDocuments: boolean; manageExpenses: boolean; reports: boolean; hasTeam: boolean };
+  hr: { dashboard: boolean; allUsers: boolean; approveExit: boolean; manageDocuments: boolean; manageExpenses: boolean; reports: boolean; hasTeam: boolean };
   payroll: {
     read: boolean;
     manageSettings: boolean;
@@ -124,7 +124,7 @@ export interface HrAccess {
 const EMPTY_ACCESS: HrAccess = {
   loaded: false,
   isAdmin: false,
-  hr: { approveExit: false, manageDocuments: false, manageExpenses: false, reports: false, hasTeam: false },
+  hr: { dashboard: false, allUsers: false, approveExit: false, manageDocuments: false, manageExpenses: false, reports: false, hasTeam: false },
   payroll: {
     read: false,
     manageSettings: false,
