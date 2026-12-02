@@ -193,6 +193,8 @@ addNewLevel: `${url}/level`,
   // IVR section
   getMynumbers:`${url}/IVR/myNumbers`,
   createIVRUser:`${url}/users/IVR`,
+  ivrNumberSetting:`${url}/IVR/number-setting`,
+  ivrApplyNumberAll:`${url}/IVR/apply-number-all`,
   callToLead:`${url}/IVR/click-to-call`,
   updateCallLog:`${url}/IVR/submit-call-log`,
 

@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Activity, CalendarDays, Phone,Copy } from 'lucide-react';
 import { AssignIVRModal } from './AssignIVRModal';
+import { IvrNumberAllModal } from './IvrNumberAllModal';
 import {
   Dialog,
   DialogContent,
@@ -103,6 +104,7 @@ export function UsersTab({
 
   const [ivrModalOpen, setIvrModalOpen] = useState(false);
   const [selectedIVRUser, setSelectedIVRUser] = useState<UserType | null>(null);
+  const [ivrAllOpen, setIvrAllOpen] = useState(false);
   const hasMountedRef = useRef(false);
   const navigate = useNavigate();
   const onboardingAllowed = canManageOnboarding();
@@ -278,12 +280,23 @@ const formatJoinedDate = (dateString: string) => {
           )}
         </Button>
 
-        {showFilters && (
-          <Button variant="outline" size="sm" onClick={resetFilters}>
-            <RefreshCw className="w-4 h-4 mr-2" />
-            Reset Filters
+        <div className="flex items-center gap-2">
+          {showFilters && (
+            <Button variant="outline" size="sm" onClick={resetFilters}>
+              <RefreshCw className="w-4 h-4 mr-2" />
+              Reset Filters
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIvrAllOpen(true)}
+            className="flex items-center gap-2 border-orange-200 text-orange-600 hover:bg-orange-50"
+          >
+            <Phone className="w-4 h-4" />
+            IVR Number (All)
           </Button>
-        )}
+        </div>
       </div>
 
       {/* Filters */}
@@ -754,6 +767,9 @@ const formatJoinedDate = (dateString: string) => {
         onOpenChange={(o) => !o && setPromotionUser(null)}
         userId={promotionUser?._id || null}
       />
+
+      {/* Apply one IVR number to every IVR-registered employee */}
+      <IvrNumberAllModal open={ivrAllOpen} onOpenChange={setIvrAllOpen} onSuccess={() => onRefresh()} />
 
       {/* Assign IVR Modal */}
       <AssignIVRModal
