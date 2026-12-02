@@ -14,9 +14,11 @@ export interface UserType {
   IVREnabled?: boolean;
   profile?: ProfileType;
   onboarding?: OnboardingInfo;
+  offerLetter?: OfferLetterInfo | null;
+  joining?: JoiningInfo | null;
 }
 
-export type OnboardingStatus = 'not_shared' | 'pending' | 'submitted' | 'approved';
+export type OnboardingStatus = 'not_shared' | 'pending' | 'submitted' | 'changes_requested' | 'approved';
 
 export interface OnboardingInfo {
   status: OnboardingStatus;
@@ -27,6 +29,23 @@ export interface OnboardingInfo {
   submissionCount?: number;
   token?: string;
   link?: string | null;
+  correctionNote?: string;
+  correctionRequestedAt?: string;
+  correctionHistory?: { note: string; at: string }[];
+}
+
+export interface OfferLetterInfo {
+  status?: 'generated' | 'sent' | 'accepted' | 'declined';
+  number?: string;
+  joiningDate?: string;
+  sentAt?: string;
+  respondedAt?: string;
+  declineReason?: string;
+}
+
+export interface JoiningInfo {
+  status?: 'ready' | 'joined';
+  joinedOn?: string;
 }
 
 export interface PersonalDetails {

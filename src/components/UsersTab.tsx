@@ -40,8 +40,10 @@ import { CreateProfileModal } from './CreateProfileModal';
 import { ViewUserProfileModal } from './ViewUserProfileModal';
 import { EditUserModal } from './EditUserModal';
 import { OnboardingLinkModal, OnboardingReviewModal, OnboardingBadge } from './OnboardingModals';
-import { canManageOnboarding, canUserAction } from '@/utils/permissions';
-import { Link2, ClipboardCheck } from 'lucide-react';
+import { canHrAction, canManageOnboarding, canUserAction } from '@/utils/permissions';
+import { Link2, ClipboardCheck, FileSignature, TrendingUp } from 'lucide-react';
+import { OfferBadge, OfferLetterModal } from './letters/OfferLetterModal';
+import { PromotionLetterModal } from './letters/PromotionLetterModal';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 
@@ -109,6 +111,10 @@ export function UsersTab({
   const canChangeStatus = canUserAction('status');
   const canBlock = canUserAction('block');
   const canViewActivity = canUserAction('user_activity');
+  const canOffer = canHrAction('offer_letters') || canHrAction('joining');
+  const canPromote = canHrAction('promotion_letters');
+  const [offerUser, setOfferUser] = useState<UserType | null>(null);
+  const [promotionUser, setPromotionUser] = useState<UserType | null>(null);
 
   // Filter users
   const matchesText = (user: UserType, raw: string) => {
@@ -496,6 +502,16 @@ const formatJoinedDate = (dateString: string) => {
                       <OnboardingBadge onboarding={user.onboarding} />
                     </button>
                   )}
+                  {user.offerLetter?.status && (
+                    <button type="button" className="mt-1 block" onClick={() => canOffer && setOfferUser(user)} title={canOffer ? 'Offer letter & joining' : undefined}>
+                      <OfferBadge offer={user.offerLetter} joining={user.joining} />
+                    </button>
+                  )}
+                  {canOffer && user.onboarding?.status === 'approved' && !user.offerLetter?.status && (
+                    <button type="button" className="mt-1 block" onClick={() => setOfferUser(user)}>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 ring-1 ring-inset ring-rose-200">Offer letter not generated</span>
+                    </button>
+                  )}
                 </td>
                 {/* Last Login column */}
                 <td className="px-3 py-2">
@@ -537,6 +553,16 @@ const formatJoinedDate = (dateString: string) => {
                             {user.onboarding?.status === 'submitted' ? 'Review Onboarding' : 'Onboarding Details'}
                           </DropdownMenuItem>
                         </>
+                      )}
+                      {canOffer && (user.onboarding?.status === 'approved' || user.offerLetter?.status) && (
+                        <DropdownMenuItem onClick={() => setOfferUser(user)} className={cn('text-sm', user.offerLetter?.status !== 'accepted' && user.joining?.status !== 'joined' && 'font-medium text-orange-700')}>
+                          <FileSignature className="mr-2 h-3.5 w-3.5" /> Offer Letter & Joining
+                        </DropdownMenuItem>
+                      )}
+                      {canPromote && (
+                        <DropdownMenuItem onClick={() => setPromotionUser(user)} className="text-sm">
+                          <TrendingUp className="mr-2 h-3.5 w-3.5" /> Promotion Letter
+                        </DropdownMenuItem>
                       )}
                       {canViewActivity && (
                         <DropdownMenuItem onClick={() => navigate(`/admin/user-activity/${user._id}`)} className="text-sm">
@@ -712,6 +738,21 @@ const formatJoinedDate = (dateString: string) => {
         pools={pools}
         users={users}
         onChanged={() => onRefresh({ status: filters.status })}
+        onApproved={(u) => canOffer && setOfferUser(u)}
+      />
+
+      <OfferLetterModal
+        open={!!offerUser}
+        onOpenChange={(o) => !o && setOfferUser(null)}
+        userId={offerUser?._id || null}
+        userName={offerUser?.name}
+        initialTab={offerUser?.joining?.status ? 'joining' : 'offer'}
+        onChanged={() => onRefresh({ status: filters.status })}
+      />
+      <PromotionLetterModal
+        open={!!promotionUser}
+        onOpenChange={(o) => !o && setPromotionUser(null)}
+        userId={promotionUser?._id || null}
       />
 
       {/* Assign IVR Modal */}

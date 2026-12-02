@@ -54,6 +54,18 @@ export function canUserAction(action: string): boolean {
   }
 }
 
+/** An `hr:<action>` check (Admin always passes), e.g. offer_letters, joining, promotion_letters. */
+export function canHrAction(action: string): boolean {
+  try {
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    if (user?.role?.name === 'Admin' || user?.role?.isSuperAdmin) return true;
+    const permissions = JSON.parse(localStorage.getItem('permissions') || '[]');
+    return hasPermission(permissions, 'hr', action);
+  } catch {
+    return false;
+  }
+}
+
 /** Employee onboarding (links, review, approve): Admin or `user:onboarding`. Mirrors UserLogic.canManageOnboarding. */
 export function canManageOnboarding(): boolean {
   return canUserAction('onboarding');

@@ -20,7 +20,7 @@ export function PayslipsPage() {
 
   return (
     <div className="space-y-6 p-1">
-      <PageHeader icon={FileText} title="Payslips" subtitle="Monthly payslips generated from the approved payroll" />
+      <PageHeader icon={FileText} title="Payslips" subtitle="Monthly payslips on the Upskillab letterhead, issued after the salary is paid" />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto gap-1 rounded-xl bg-slate-100 p-1 text-black">
           {access.payroll.payslips && (
@@ -107,14 +107,15 @@ function ManagePayslips({ onView }: { onView: (id: string) => void }) {
     return s ? data.entries.filter((e) => `${e.employee?.name} ${e.employee?.code}`.toLowerCase().includes(s)) : data.entries;
   }, [data.entries, q]);
   const generated = data.entries.filter((e) => e.payslip).length;
-  const ready = data.run && ['approved', 'closed'].includes(data.run.status);
+  const paid = data.entries.filter((e) => e.payment?.status === 'paid').length;
+  const ready = data.run && ['approved', 'closed'].includes(data.run.status) && paid > 0;
 
   const generate = async () => {
-    if (!confirm(`${generated ? 'Regenerate' : 'Generate'} payslips for ${monthLabel(month)} (${data.entries.length} employees)?`)) return;
+    if (!confirm(`${generated ? 'Regenerate' : 'Generate'} payslips for ${monthLabel(month)}? Only the ${paid} employee(s) whose salary is paid get a payslip.`)) return;
     setBusy(true);
     try {
       const res: any = await hrApi.post('/payroll/payslips/generate', { month });
-      toast.success(`${res.generated} payslips generated – employees can see them under “My payslips”`);
+      toast.success(`${res.generated} payslips generated${res.skippedUnpaid ? ` · ${res.skippedUnpaid} skipped (salary not paid yet)` : ''} – employees can see them under “My payslips”`);
       load();
     } catch (e: any) {
       toast.error(errMsg(e, 'Could not generate payslips'));
@@ -127,7 +128,15 @@ function ManagePayslips({ onView }: { onView: (id: string) => void }) {
     <div className="space-y-4">
       <Card
         title={`Payslips for ${monthLabel(month)}`}
-        subtitle={!data.run ? 'Payroll not calculated yet' : ready ? `${generated} of ${data.entries.length} generated` : `Payroll is ${data.run.status.replace('_', ' ')} – approve it first`}
+        subtitle={
+          !data.run
+            ? 'Payroll not calculated yet'
+            : !['approved', 'closed'].includes(data.run.status)
+              ? `Payroll is ${data.run.status.replace('_', ' ')} – approve it first`
+              : !paid
+                ? 'Payslips are generated after the salary is paid – mark salaries as paid in Salary Payments'
+                : `${generated} generated · ${paid} of ${data.entries.length} salaries paid`
+        }
         actions={
           <>
             <MonthSelect value={month} onChange={setMonth} />
@@ -169,7 +178,7 @@ function ManagePayslips({ onView }: { onView: (id: string) => void }) {
                 <Td right>{inr(e.grossEarnings)}</Td>
                 <Td right className="text-red-600">{inr(e.totalDeductions)}</Td>
                 <Td right className="font-semibold text-emerald-700">{inr(e.netPay)}</Td>
-                <Td>{e.payslip ? <><p className="text-xs font-medium text-slate-700">{e.payslip.number}</p><p className="text-[11px] text-slate-400">{fmtDate(e.payslip.generatedAt)}</p></> : <span className="text-xs text-slate-400">Not generated</span>}</Td>
+                <Td>{e.payslip ? <><p className="text-xs font-medium text-slate-700">{e.payslip.number}</p><p className="text-[11px] text-slate-400">{fmtDate(e.payslip.generatedAt)}</p></> : <span className="text-xs text-slate-400">{e.payment?.status === 'paid' ? 'Not generated' : 'After salary is paid'}</span>}</Td>
                 <Td><StatusPill status={e.payment?.status || 'pending'} /></Td>
                 <Td right>{e.payslip && <Button size="sm" variant="ghost" className="h-8 rounded-lg text-orange-600" onClick={() => onView(e._id)}><Eye className="mr-1 h-4 w-4" /> View</Button>}</Td>
               </tr>

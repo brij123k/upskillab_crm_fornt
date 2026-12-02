@@ -168,9 +168,14 @@ export const modulesConfig: Record<string, ModuleConfig> = {
   },
   hr: {
     id: 'hr',
-    label: 'HR (dashboard, exit, documents, expenses)',
+    label: 'HR (dashboard, letters, joining, exit, documents, expenses)',
     actions: [
       { id: 'dashboard', label: 'HR Dashboard' },
+      { id: 'offer_letters', label: 'Offer letters – generate, send, approve account after acceptance' },
+      { id: 'offer_notifications', label: 'Notify me when a candidate accepts / declines an offer letter' },
+      { id: 'joining', label: 'Joining – activate panel on joining day & send login credentials' },
+      { id: 'promotion_letters', label: 'Promotion letters – generate & send (saved to Employee Documents)' },
+      { id: 'relieving_letters', label: 'Relieving letters – generate & send (Exit Management)' },
       { id: 'approve_exit', label: 'Approve / reject exit requests (deactivates the account)' },
       { id: 'manage_documents', label: 'Upload employee documents for everyone' },
       { id: 'manage_expenses', label: 'Approve / reject expenses and mark them paid' },

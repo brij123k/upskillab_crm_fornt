@@ -60,6 +60,7 @@ import { EmployeeAttendanceLeavePage } from "@/pages/bd/AttendanceLeavePage";
 import { LeaveRequestsPage } from "@/pages/bd/LeaveRequestsPage";
 import { LeadEntryPage } from "@/pages/public/LeadEntryPage";
 import { EmployeeOnboardingPage } from "@/pages/public/EmployeeOnboardingPage";
+import { OfferLetterResponsePage } from "@/pages/public/OfferLetterResponsePage";
 import { TargetsPage } from "@/pages/targets/TargetsPage";
 import { FollowUpPage } from "./pages/FollowUpPage";
 // Placeholder
@@ -92,6 +93,7 @@ const AppRoutes = () => {
         <Route path="/cashfree/subscription-auth" element={<CashfreeSubscriptionAuthPage />} />
         <Route path="/lead-entry/:campaignId" element={<LeadEntryPage />} />
         <Route path="/onboarding/:token" element={<EmployeeOnboardingPage />} />
+        <Route path="/offer-letter/:token" element={<OfferLetterResponsePage />} />
         
 
 

@@ -1,0 +1,70 @@
+/* Upskillab letterhead – A4 at 96 dpi (794 x 1123 px). Same design as upskillab-letterhead/. */
+.lh-page {
+  position: relative; width: 794px; height: 1123px; overflow: hidden; background: #fff;
+  font-family: 'Poppins', sans-serif; color: #111111;
+}
+.lh-page > * { position: absolute; }
+.lh-band { left: 0; top: 0; }
+.lh-watermark { left: 128.3px; top: 368.2px; width: 607.8px; height: 555.7px; }
+.lh-logo { left: 104.4px; top: 51.8px; width: 162.1px; height: 44.8px; }
+.lh-icon { left: 539.4px; width: 30.4px; height: 30.7px; }
+.lh-contact { left: 576px; font-size: 12.75px; color: #111; white-space: nowrap; }
+.lh-contact a { color: #111; text-decoration: underline; }
+.lh-rule { left: 104.6px; top: 158.7px; width: 651.6px; height: 4.5px; background: #f86306; }
+.lh-body { left: 104.6px; top: 188px; width: 640px; height: 860px; }
+
+.lh-editable {
+  width: 100%; height: 100%; overflow: hidden; outline: none;
+  font-size: 12.5px; line-height: 1.7; color: #1a1a1a;
+}
+.lh-editable p { margin: 0 0 12px; }
+.lh-editable .r { text-align: right; }
+.lh-editable .t { margin: 18px 0 18px; text-align: center; font-size: 15px; letter-spacing: .08em; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.lh-editable ul, .lh-editable ol { margin: 0 0 12px; padding-left: 22px; }
+.lh-editable li { margin: 0 0 4px; }
+.lh-editable h4 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: #f86306; }
+.lh-editable table.lh-table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 11.5px; line-height: 1.45; }
+.lh-editable table.lh-table th, .lh-editable table.lh-table td { border: 1px solid #e5e1da; padding: 4px 8px; text-align: left; }
+.lh-editable table.lh-table th { background: #fff4ec; font-weight: 600; }
+.lh-editable table.lh-table td.n, .lh-editable table.lh-table th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.lh-editable table.lh-table tr.total td { font-weight: 600; background: #fafaf9; }
+.lh-editable .sign { margin-top: 28px; }
+
+/* long letters (offer letter): smaller text so each section fits its page */
+.lh-editable .dense { font-size: 11px; line-height: 1.55; text-align: justify; }
+.lh-editable .dense p { margin: 0 0 8px; }
+.lh-editable .dense .t { margin: 6px 0 12px; }
+.lh-editable .dense h4 { margin: 10px 0 4px; font-size: 12px; font-weight: 700; color: #111; }
+.lh-editable .dense h4.acc { margin-top: 26px; font-size: 12.5px; }
+.lh-editable .dense .ind { margin-left: 22px; }
+.lh-editable .dense ul.ind { margin-left: 22px; padding-left: 16px; }
+.lh-editable .dense ol { margin: 0 0 8px 22px; padding-left: 20px; }
+.lh-editable .dense ol li { margin: 0 0 4px; padding-left: 4px; }
+.lh-editable .dense ol.alpha { list-style-type: lower-alpha; }
+.lh-editable .dense ol.roman { list-style-type: lower-roman; }
+.lh-editable .dense .esig { margin-top: 18px; text-align: right; }
+.lh-editable .dense .esig-name { font-style: italic; color: #6b665f; font-size: 10px; }
+.lh-editable .dense h3.ann { margin: 4px 0 12px; font-size: 15px; font-style: italic; font-weight: 700; padding-bottom: 6px; border-bottom: 1px solid #d9d5ce; }
+.lh-editable .dense table.lh-table { font-size: 11px; }
+.lh-editable .dense table.lh-table td.c, .lh-editable .dense table.lh-table th.c { text-align: center; }
+.lh-editable .dense table.kv td:first-child { width: 48%; }
+.lh-editable .muted { color: #6b665f; font-size: 11px; }
+.lh-editable[contenteditable="true"]:focus { background: rgba(248, 99, 6, .035); }
+.lh-page.is-exporting .lh-editable { background: transparent !important; }
+
+/* payslip on the letterhead */
+.lh-slip { font-size: 10.5px; line-height: 1.45; color: #1a1a1a; }
+.lh-slip .ttl { text-align: center; font-size: 14px; font-weight: 600; letter-spacing: .08em; margin: 0 0 2px; }
+.lh-slip .sub { text-align: center; font-size: 11px; color: #6b665f; margin: 0 0 12px; }
+.lh-slip .info { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px; padding: 9px 11px; background: #fff7f1; border: 1px solid #fde0cc; border-radius: 6px; margin-bottom: 12px; }
+.lh-slip .info b { display: block; font-size: 8.5px; text-transform: uppercase; letter-spacing: .05em; color: #8a847b; font-weight: 600; }
+.lh-slip table { width: 100%; border-collapse: collapse; }
+.lh-slip th, .lh-slip td { border: 1px solid #e5e1da; padding: 3px 6px; text-align: left; }
+.lh-slip th { background: #fff4ec; font-weight: 600; font-size: 9.5px; text-transform: uppercase; letter-spacing: .03em; }
+.lh-slip td.n, .lh-slip th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.lh-slip tr.total td { font-weight: 600; background: #fafaf9; }
+.lh-slip .cols { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; margin-bottom: 12px; align-items: start; }
+.lh-slip .net { display: flex; justify-content: space-between; gap: 14px; align-items: center; padding: 9px 12px; border: 1px solid #b7e4c7; background: #f0fbf4; border-radius: 6px; margin-bottom: 12px; }
+.lh-slip .net .amt { font-size: 17px; font-weight: 700; color: #15803d; }
+.lh-slip .net .words { text-align: right; max-width: 58%; }
+.lh-slip .foot { margin-top: 10px; padding-top: 6px; border-top: 1px dashed #d9d5ce; font-size: 9px; color: #8a847b; display: flex; justify-content: space-between; gap: 8px; }

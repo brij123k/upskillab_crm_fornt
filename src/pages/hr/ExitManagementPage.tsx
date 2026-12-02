@@ -12,6 +12,9 @@ import { KpiCard, KpiGrid } from '@/components/reports/ReportUI';
 import { Card, Empty, PageHeader, Spinner, StatusPill, TableWrap, Td, Th } from '@/components/hr/HrUI';
 import { errMsg, fmtDate, hrApi, todayKey, useHrAccess } from '@/lib/hrApi';
 import { cn } from '@/lib/utils';
+import { canHrAction } from '@/utils/permissions';
+import { RelievingLetterModal } from '@/components/letters/PromotionLetterModal';
+import { PdfLink } from '@/components/letters/LetterParts';
 
 const addDays = (key: string, days: number) => {
   const d = new Date(`${key}T00:00:00`);
@@ -204,6 +207,23 @@ function ExitRequestsTab() {
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(true);
   const [review, setReview] = useState<any>(null);
+  const [relieving, setRelieving] = useState<any>(null);
+  const [resending, setResending] = useState<string | null>(null);
+  const canRelieve = canHrAction('relieving_letters');
+
+  const resend = async (r: any) => {
+    setResending(r._id);
+    try {
+      const res: any = await hrApi.post(`/letters/relieving/${r._id}/send`);
+      if (res?.emailSent) toast.success('Relieving letter emailed again');
+      else toast.error('The email could not be sent');
+      load();
+    } catch (e: any) {
+      toast.error(errMsg(e, 'Could not send the relieving letter'));
+    } finally {
+      setResending(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -260,14 +280,15 @@ function ExitRequestsTab() {
             <Th>Requested last day</Th>
             <Th>Submitted</Th>
             <Th>Status</Th>
+            <Th>Relieving letter</Th>
             <Th />
           </tr>
         </thead>
         <tbody>
           {loading && !rows.length ? (
-            <tr><Td colSpan={6}><Spinner /></Td></tr>
+            <tr><Td colSpan={7}><Spinner /></Td></tr>
           ) : filtered.length === 0 ? (
-            <tr><Td colSpan={6}><Empty text="No exit requests" icon={DoorOpen} /></Td></tr>
+            <tr><Td colSpan={7}><Empty text="No exit requests" icon={DoorOpen} /></Td></tr>
           ) : (
             filtered.map((r) => (
               <tr key={r._id} className="border-b border-slate-100 hover:bg-orange-50/30">
@@ -285,6 +306,32 @@ function ExitRequestsTab() {
                   <StatusPill status={r.status} />
                   {r.status === 'approved' && <p className="mt-0.5 text-[11px] text-slate-500">{r.deactivated ? 'Account inactive' : `Deactivates ${fmtDate(r.lastWorkingDay)}`}</p>}
                 </Td>
+                <Td>
+                  {r.status !== 'approved' ? (
+                    <span className="text-xs text-slate-400">—</span>
+                  ) : r.relievingLetter?.fileUrl ? (
+                    <div className="space-y-1">
+                      <PdfLink url={r.relievingLetter.fileUrl} label="View" />
+                      <p className={cn('text-[11px]', r.relievingLetter.sentAt ? 'text-emerald-700' : 'text-rose-600')}>
+                        {r.relievingLetter.sentAt ? `Sent ${fmtDate(r.relievingLetter.sentAt)}` : 'Not sent'}
+                      </p>
+                      {canRelieve && (
+                        <div className="flex gap-2 text-[11px]">
+                          <button className="font-medium text-orange-600 hover:underline disabled:opacity-50" disabled={resending === r._id} onClick={() => resend(r)}>
+                            {resending === r._id ? 'Sending…' : r.relievingLetter.sentAt ? 'Send again' : 'Send'}
+                          </button>
+                          <button className="text-slate-500 hover:underline" onClick={() => setRelieving(r)}>Regenerate</button>
+                        </div>
+                      )}
+                    </div>
+                  ) : canRelieve ? (
+                    <Button size="sm" variant="outline" className="h-8 rounded-lg border-orange-200 text-orange-700 hover:bg-orange-50" onClick={() => setRelieving(r)}>
+                      <Send className="mr-1 h-3.5 w-3.5" /> Generate
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-rose-600">Not generated</span>
+                  )}
+                </Td>
                 <Td right>
                   <Button size="sm" variant={r.status === 'pending' ? 'default' : 'ghost'} className={cn('h-8 rounded-lg', r.status === 'pending' && 'bg-orange-500 text-white hover:bg-orange-600')} onClick={() => setReview(r)}>
                     {r.status === 'pending' ? 'Review' : 'View'}
@@ -297,6 +344,7 @@ function ExitRequestsTab() {
       </TableWrap>
 
       <ReviewExitDialog request={review} onClose={() => setReview(null)} onDone={() => { setReview(null); load(); }} />
+      <RelievingLetterModal open={!!relieving} onOpenChange={(o) => !o && setRelieving(null)} exit={relieving} onDone={load} />
     </div>
   );
 }

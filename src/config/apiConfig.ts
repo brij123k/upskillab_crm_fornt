@@ -53,6 +53,7 @@ const ApiConfig = {
   generateOnboardingLink:(id:string)=>`${url}/users/${id}/onboarding/link`,
   revokeOnboardingLink:(id:string)=>`${url}/users/${id}/onboarding/revoke`,
   approveOnboarding:(id:string)=>`${url}/users/${id}/onboarding/approve`,
+  requestOnboardingChanges:(id:string)=>`${url}/users/${id}/onboarding/request-changes`,
   // Employee onboarding (public, token based)
   publicOnboarding:(token:string)=>`${url}/onboarding/${token}`,
   publicOnboardingUpload:(token:string)=>`${url}/onboarding/${token}/upload`,

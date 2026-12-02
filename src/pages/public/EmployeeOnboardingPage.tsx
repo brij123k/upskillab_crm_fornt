@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   ArrowLeft, ArrowRight, BadgeCheck, Briefcase, Building2, Camera, CheckCircle2, ClipboardList, Clock,
   FileText, GraduationCap, HeartPulse, IdCard, Landmark, Loader2, Lock, Mail, MapPin, Pencil, Plus,
-  Send, ShieldCheck, Trash2, UserRound,
+  Send, ShieldCheck, Trash2, UserRound, AlertTriangle, BriefcaseBusiness, Sparkles,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import ApiConfig from '@/config/apiConfig';
@@ -37,9 +37,12 @@ type RegisteredInfo = {
 
 type OnboardingResponse = {
   linkActive: boolean;
-  status: 'not_shared' | 'pending' | 'submitted' | 'approved';
+  status: 'not_shared' | 'pending' | 'submitted' | 'changes_requested' | 'approved';
   submittedAt?: string;
   hrEmail?: string;
+  /** HR sent the form back: what to correct. */
+  correctionNote?: string;
+  correctionRequestedAt?: string;
   user: RegisteredInfo;
   profile?: any;
 };
@@ -48,6 +51,17 @@ type AddressT = { addressLine1: string; addressLine2: string; city: string; stat
 type BankT = { accountHolderName: string; bankName: string; accountNumber: string; ifscCode: string; branchName: string; accountType: string };
 type EduT = { qualification: string; instituteName: string; boardOrUniversity: string; passingYear: string; percentageOrCGPA: string; certificate: string };
 type DocsT = { aadhaarFront: string; aadhaarBack: string; panCard: string; passbook: string; educationalCertificates: string[] };
+type CompanyT = {
+  companyName: string;
+  designation: string;
+  ctc: string;
+  offerLetter: string;
+  experienceLetter: string;
+  relievingLetter: string;
+  salarySlips: [string, string, string];
+};
+/** null = not answered yet. */
+type ExperienceT = { isFresher: boolean | null; companies: CompanyT[] };
 
 type FormState = {
   profileImage: string;
@@ -59,6 +73,7 @@ type FormState = {
   confirmAccountNumber: string;
   education: EduT[];
   documents: DocsT;
+  experience: ExperienceT;
 };
 
 type Errors = Record<string, string>;
@@ -76,6 +91,28 @@ const REQUIRED_EDU = [
 ];
 const OPTIONAL_QUALIFICATIONS = ['Diploma', "Master's", 'PhD', 'Certification', 'Other'];
 
+const MAX_COMPANIES = 2;
+const emptyCompany = (): CompanyT => ({
+  companyName: '', designation: '', ctc: '', offerLetter: '', experienceLetter: '', relievingLetter: '', salarySlips: ['', '', ''],
+});
+const toExperience = (saved: any): ExperienceT => {
+  if (!saved || typeof saved.isFresher !== 'boolean') return { isFresher: null, companies: [] };
+  if (saved.isFresher) return { isFresher: true, companies: [] };
+  const companies = (Array.isArray(saved.companies) ? saved.companies : []).slice(0, MAX_COMPANIES).map((c: any) => {
+    const slips = Array.isArray(c?.salarySlips) ? c.salarySlips : [];
+    return {
+      ...emptyCompany(),
+      ...c,
+      ctc: c?.ctc ? String(c.ctc) : '',
+      offerLetter: c?.offerLetter || '',
+      experienceLetter: c?.experienceLetter || '',
+      relievingLetter: c?.relievingLetter || '',
+      salarySlips: [slips[0] || '', slips[1] || '', slips[2] || ''] as [string, string, string],
+    };
+  });
+  return { isFresher: false, companies: companies.length ? companies : [emptyCompany()] };
+};
+
 const emptyEdu = (qualification: string): EduT => ({
   qualification, instituteName: '', boardOrUniversity: '', passingYear: '', percentageOrCGPA: '', certificate: '',
 });
@@ -84,15 +121,17 @@ const STEPS = [
   { key: 'personal', label: 'Personal', icon: UserRound },
   { key: 'bank', label: 'Bank', icon: Landmark },
   { key: 'education', label: 'Education', icon: GraduationCap },
+  { key: 'experience', label: 'Experience', icon: BriefcaseBusiness },
   { key: 'review', label: 'Review', icon: ClipboardList },
 ] as const;
 
-// step numbers: 0 = welcome, 1..4 = STEPS
+// step numbers: 0 = welcome, 1..5 = STEPS
 const WELCOME = 0;
 const PERSONAL = 1;
 const BANK = 2;
 const EDUCATION = 3;
-const REVIEW = 4;
+const EXPERIENCE = 4;
+const REVIEW = 5;
 
 const MOBILE_RE = /^[6-9]\d{9}$/;
 const IFSC_RE = /^[A-Za-z]{4}0[A-Za-z0-9]{6}$/;
@@ -196,6 +235,30 @@ function validateEducation(f: FormState): Errors {
     else if (!(y >= 1950 && y <= year + 5)) e[`edu.${i}.passingYear`] = 'Invalid year';
     if (blank(row.percentageOrCGPA)) e[`edu.${i}.percentageOrCGPA`] = 'Required';
     if (required && blank(row.certificate)) e[`edu.${i}.certificate`] = 'Upload marksheet';
+  });
+  return e;
+}
+
+function validateExperience(f: FormState): Errors {
+  const e: Errors = {};
+  const x = f.experience;
+  if (x.isFresher === null) {
+    e.isFresher = 'Choose fresher or experienced';
+    return e;
+  }
+  if (x.isFresher) return e;
+  if (!x.companies.length) e.isFresher = 'Add at least one previous company';
+  x.companies.forEach((c, i) => {
+    const k = (s: string) => `exp.${i}.${s}`;
+    if (blank(c.companyName)) e[k('companyName')] = 'Required';
+    if (blank(c.designation)) e[k('designation')] = 'Required';
+    if (!(Number(c.ctc) > 0)) e[k('ctc')] = 'Enter your annual CTC';
+    if (blank(c.offerLetter)) e[k('offerLetter')] = 'Upload the offer letter';
+    if (i > 0 && blank(c.experienceLetter)) e[k('experienceLetter')] = 'Upload the experience letter';
+    if (i > 0 && blank(c.relievingLetter)) e[k('relievingLetter')] = 'Upload the relieving letter';
+    c.salarySlips.forEach((s, j) => {
+      if (blank(s)) e[k(`slip${j}`)] = 'Upload this salary slip';
+    });
   });
   return e;
 }
@@ -321,6 +384,7 @@ export function EmployeeOnboardingPage() {
     confirmAccountNumber: '',
     education: toEducation(),
     documents: { ...EMPTY_DOCS },
+    experience: { isFresher: null, companies: [] },
   });
 
   useEffect(() => {
@@ -343,6 +407,7 @@ export function EmployeeOnboardingPage() {
           confirmAccountNumber: p.bankDetails?.accountNumber || '',
           education: toEducation(p.educationalDetails),
           documents: { ...EMPTY_DOCS, ...(p.documents || {}) },
+          experience: toExperience(p.experience),
         };
         // Restore an unsent draft from this browser (survives refresh).
         try {
@@ -378,6 +443,22 @@ export function EmployeeOnboardingPage() {
   const setAddr = (which: 'address' | 'currentAddress', k: keyof AddressT, v: string) => setForm((f) => ({ ...f, [which]: { ...f[which], [k]: v } }));
   const setBank = (k: keyof BankT, v: string) => setForm((f) => ({ ...f, bankDetails: { ...f.bankDetails, [k]: v } }));
   const setDoc = (k: keyof DocsT, v: string) => setForm((f) => ({ ...f, documents: { ...f.documents, [k]: v } }));
+  const setExp = (patch: Partial<ExperienceT>) => setForm((f) => ({ ...f, experience: { ...f.experience, ...patch } }));
+  const setCompany = (i: number, patch: Partial<CompanyT>) =>
+    setForm((f) => ({ ...f, experience: { ...f.experience, companies: f.experience.companies.map((c, idx) => (idx === i ? { ...c, ...patch } : c)) } }));
+  const setSlip = (i: number, j: number, v: string) =>
+    setForm((f) => ({
+      ...f,
+      experience: {
+        ...f.experience,
+        companies: f.experience.companies.map((c, idx) => {
+          if (idx !== i) return c;
+          const s = [...c.salarySlips] as [string, string, string];
+          s[j] = v;
+          return { ...c, salarySlips: s };
+        }),
+      },
+    }));
   const setEdu = (i: number, k: keyof EduT, v: string) =>
     setForm((f) => ({ ...f, education: f.education.map((row, idx) => (idx === i ? { ...row, [k]: v } : row)) }));
 
@@ -419,6 +500,7 @@ export function EmployeeOnboardingPage() {
     [PERSONAL]: validatePersonal,
     [BANK]: validateBank,
     [EDUCATION]: validateEducation,
+    [EXPERIENCE]: validateExperience,
   };
 
   const next = () => {
@@ -439,7 +521,7 @@ export function EmployeeOnboardingPage() {
 
   const handleSubmit = async () => {
     // Re-check every step in case the employee jumped around.
-    for (const s of [PERSONAL, BANK, EDUCATION]) {
+    for (const s of [PERSONAL, BANK, EDUCATION, EXPERIENCE]) {
       const errs = validators[s](form);
       if (Object.keys(errs).length) {
         goTo(s);
@@ -468,6 +550,18 @@ export function EmployeeOnboardingPage() {
           ...form.documents,
           educationalCertificates: educationalDetails.map((d) => d.certificate).filter(Boolean),
         },
+        experience: form.experience.isFresher
+          ? { isFresher: true, companies: [] }
+          : {
+              isFresher: false,
+              companies: form.experience.companies.map((c) => ({
+                ...c,
+                ctc: Number(c.ctc) || 0,
+                experienceLetter: c.experienceLetter || undefined,
+                relievingLetter: c.relievingLetter || undefined,
+                salarySlips: c.salarySlips.filter(Boolean),
+              })),
+            },
       };
       await postDataHandler(ApiConfig.publicOnboarding(token), payload, true);
       try { localStorage.removeItem(draftKey(token)); } catch { /* ignore */ }
@@ -520,7 +614,7 @@ export function EmployeeOnboardingPage() {
         </div>
         <ul className="mt-5 space-y-2 text-left text-sm text-slate-600">
           <li className="flex gap-2"><Clock className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" /> Review usually takes 1–2 working days.</li>
-          <li className="flex gap-2"><Lock className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" /> This link is now locked. To correct anything, write to <a className="font-medium text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.</li>
+          <li className="flex gap-2"><Lock className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" /> This link is now locked. If HR needs any correction, they will re-open it and email you a note. Questions: <a className="font-medium text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.</li>
         </ul>
       </Message>
     );
@@ -541,6 +635,20 @@ export function EmployeeOnboardingPage() {
       />
     );
   }
+
+  const CorrectionBanner = data.correctionNote ? (
+    <div className="flex gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-amber-900">HR has asked you to update your form</p>
+        <p className="mt-1 whitespace-pre-wrap break-words text-sm text-amber-900/90">{data.correctionNote}</p>
+        <p className="mt-2 text-xs text-amber-800/80">
+          Everything you filled before is still here. Make the changes and submit again.
+          {data.correctionRequestedAt ? ` · Requested ${fmtDate(data.correctionRequestedAt)}` : ''}
+        </p>
+      </div>
+    </div>
+  ) : null;
 
   /* -------- registered details (shown on every step after welcome) -------- */
 
@@ -607,9 +715,11 @@ export function EmployeeOnboardingPage() {
       'Bank passbook or a cancelled cheque',
       "10th, 12th and Bachelor's marksheets",
       'Permanent and current address, emergency contact',
+      'If experienced: offer, experience & relieving letters and last 3 salary slips of your last 1–2 companies',
     ];
     return (
       <Shell hrEmail={hrEmail}>
+        {CorrectionBanner && <div className="mb-6">{CorrectionBanner}</div>}
         <div className="grid gap-6 lg:grid-cols-5">
           <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-500 via-orange-500 to-amber-500 p-7 text-white shadow-lg shadow-orange-200 md:p-10 lg:col-span-3">
             <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10" />
@@ -637,10 +747,8 @@ export function EmployeeOnboardingPage() {
                   <li key={s.key} className="flex items-start gap-3">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-50 text-xs font-bold text-orange-600">{i + 1}</span>
                     <div>
-                      <p className="text-sm font-medium text-slate-800">{s.label === 'Personal' ? 'Personal information' : s.label === 'Bank' ? 'Bank details for CTC' : s.label === 'Education' ? 'Education & marksheets' : 'Review & submit'}</p>
-                      <p className="text-xs text-slate-500">
-                        {['Address, emergency contact and ID proofs', 'Salary account and passbook', "10th, 12th and Bachelor's details", 'Check everything, then submit for HR review'][i]}
-                      </p>
+                      <p className="text-sm font-medium text-slate-800">{STEP_DETAILS[i].title}</p>
+                      <p className="text-xs text-slate-500">{STEP_DETAILS[i].desc}</p>
                     </div>
                   </li>
                 ))}
@@ -912,6 +1020,122 @@ export function EmployeeOnboardingPage() {
     </div>
   );
 
+  const exp = form.experience;
+  const experienceStep = (
+    <div className="space-y-5">
+      <Section icon={BriefcaseBusiness} title="Work experience" subtitle="Tell us if this is your first job, or add your last one or two companies">
+        <div {...errAttr('isFresher')} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {[
+            { v: true, title: 'I am a fresher', desc: 'This is my first job – nothing to add', icon: Sparkles },
+            { v: false, title: 'I have work experience', desc: 'Add your last 1–2 companies', icon: BriefcaseBusiness },
+          ].map((o) => {
+            const active = exp.isFresher === o.v;
+            const Icon = o.icon;
+            return (
+              <button
+                key={String(o.v)}
+                type="button"
+                onClick={() => setExp({ isFresher: o.v, companies: o.v ? [] : exp.companies.length ? exp.companies : [emptyCompany()] })}
+                className={cn(
+                  'flex items-start gap-3 rounded-xl border-2 p-4 text-left transition-colors',
+                  active ? 'border-orange-500 bg-orange-50' : 'border-slate-200 hover:border-orange-200',
+                )}
+              >
+                <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', active ? 'bg-orange-500 text-white' : 'bg-slate-100 text-slate-500')}>
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span>
+                  <span className="block text-sm font-semibold text-slate-800">{o.title}</span>
+                  <span className="block text-xs text-slate-500">{o.desc}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {err('isFresher') && <p className="mt-2 text-xs text-red-600">{err('isFresher')}</p>}
+      </Section>
+
+      {exp.isFresher === false &&
+        exp.companies.map((c, i) => {
+          const k = (s: string) => `exp.${i}.${s}`;
+          return (
+            <Section
+              key={i}
+              icon={Building2}
+              title={i === 0 ? 'Most recent company' : 'Previous company'}
+              subtitle={i === 0 ? 'Your last / current employer' : 'The company before that'}
+              action={
+                exp.companies.length > 1 ? (
+                  <button type="button" onClick={() => setExp({ companies: exp.companies.filter((_, idx) => idx !== i) })} className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500" title="Remove">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                ) : null
+              }
+            >
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <Field label="Company name" required error={err(k('companyName'))}>
+                  <Input {...errAttr(k('companyName'))} className={inputCls(err(k('companyName')))} value={c.companyName} onChange={(e) => setCompany(i, { companyName: e.target.value })} />
+                </Field>
+                <Field label="Designation" required error={err(k('designation'))}>
+                  <Input {...errAttr(k('designation'))} className={inputCls(err(k('designation')))} value={c.designation} onChange={(e) => setCompany(i, { designation: e.target.value })} />
+                </Field>
+                <Field label="CTC (₹ per year)" required error={err(k('ctc'))}>
+                  <Input {...errAttr(k('ctc'))} inputMode="numeric" className={inputCls(err(k('ctc')))} value={c.ctc} onChange={(e) => setCompany(i, { ctc: digits(e.target.value, 9) })} placeholder="e.g. 360000" />
+                </Field>
+              </div>
+              <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div {...errAttr(k('offerLetter'))}>
+                  <FileField label="Offer letter" required value={c.offerLetter} onChange={(v) => setCompany(i, { offerLetter: v })} uploader={uploadFile} error={err(k('offerLetter'))} />
+                </div>
+                <div {...errAttr(k('experienceLetter'))}>
+                  <FileField
+                    label="Experience letter"
+                    required={i > 0}
+                    value={c.experienceLetter}
+                    onChange={(v) => setCompany(i, { experienceLetter: v })}
+                    uploader={uploadFile}
+                    error={err(k('experienceLetter'))}
+                    hint={i === 0 ? 'Upload if you have it (you may still be serving notice)' : undefined}
+                  />
+                </div>
+                <div {...errAttr(k('relievingLetter'))}>
+                  <FileField
+                    label="Relieving letter"
+                    required={i > 0}
+                    value={c.relievingLetter}
+                    onChange={(v) => setCompany(i, { relievingLetter: v })}
+                    uploader={uploadFile}
+                    error={err(k('relievingLetter'))}
+                    hint={i === 0 ? 'Upload if you have it (you may still be serving notice)' : undefined}
+                  />
+                </div>
+              </div>
+              <div className="mt-5">
+                <p className="mb-2 text-sm font-medium text-slate-700">Last 3 salary slips <span className="text-red-500">*</span></p>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  {c.salarySlips.map((s, j) => (
+                    <div key={j} {...errAttr(k(`slip${j}`))}>
+                      <FileField label={['Latest month', 'Previous month', 'Month before'][j]} required value={s} onChange={(v) => setSlip(i, j, v)} uploader={uploadFile} error={err(k(`slip${j}`))} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Section>
+          );
+        })}
+
+      {exp.isFresher === false && exp.companies.length < MAX_COMPANIES && (
+        <button
+          type="button"
+          onClick={() => setExp({ companies: [...exp.companies, emptyCompany()] })}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 py-4 text-sm font-medium text-slate-500 hover:border-orange-300 hover:text-orange-600"
+        >
+          <Plus className="h-4 w-4" /> Add the company before that (max {MAX_COMPANIES})
+        </button>
+      )}
+    </div>
+  );
+
   const editBtn = (target: number) => (
     <Button type="button" variant="ghost" size="sm" onClick={() => goTo(target)} className="h-8 text-orange-600 hover:bg-orange-50 hover:text-orange-700">
       <Pencil className="mr-1 h-3.5 w-3.5" /> Edit
@@ -984,6 +1208,33 @@ export function EmployeeOnboardingPage() {
         </div>
       </Section>
 
+      <Section icon={BriefcaseBusiness} title="Work experience" action={editBtn(EXPERIENCE)}>
+        {exp.isFresher ? (
+          <p className="text-sm text-slate-700">Fresher – this is my first job.</p>
+        ) : (
+          <div className="space-y-4">
+            {exp.companies.map((c, i) => (
+              <dl key={i} className="divide-y divide-slate-100 rounded-xl border border-slate-100 px-3">
+                <ReviewRow label={i === 0 ? 'Most recent company' : 'Previous company'} value={<b>{c.companyName}</b>} />
+                <ReviewRow label="Designation" value={c.designation} />
+                <ReviewRow label="CTC (per year)" value={c.ctc ? `₹${Number(c.ctc).toLocaleString('en-IN')}` : ''} />
+                <ReviewRow
+                  label="Documents"
+                  value={
+                    <span className="flex flex-wrap items-center gap-2">
+                      <DocLink url={c.offerLetter} label="Offer letter" />
+                      {c.experienceLetter ? <DocLink url={c.experienceLetter} label="Experience letter" /> : <span className="text-xs text-slate-400">No experience letter</span>}
+                      {c.relievingLetter ? <DocLink url={c.relievingLetter} label="Relieving letter" /> : <span className="text-xs text-slate-400">No relieving letter</span>}
+                      {c.salarySlips.map((s, j) => <DocLink key={j} url={s} label={`Salary slip ${j + 1}`} />)}
+                    </span>
+                  }
+                />
+              </dl>
+            ))}
+          </div>
+        )}
+      </Section>
+
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <label className="flex cursor-pointer items-start gap-3">
           <Checkbox checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} disabled={submitting} className="mt-0.5" />
@@ -1000,6 +1251,7 @@ export function EmployeeOnboardingPage() {
     [PERSONAL]: { title: 'Personal information', subtitle: 'Tell us about yourself and upload your ID proofs.' },
     [BANK]: { title: 'Bank details for CTC', subtitle: 'Where your salary will be credited.' },
     [EDUCATION]: { title: 'Education', subtitle: "Add your 10th, 12th and Bachelor's details with marksheets." },
+    [EXPERIENCE]: { title: 'Work experience', subtitle: 'Fresher, or your last 1–2 companies with letters and salary slips.' },
     [REVIEW]: { title: 'Preview & submit', subtitle: 'One last look before sending it to HR.' },
   };
 
@@ -1062,9 +1314,11 @@ export function EmployeeOnboardingPage() {
               </div>
             </div>
 
+            {CorrectionBanner}
             {step === PERSONAL && personalStep}
             {step === BANK && bankStep}
             {step === EDUCATION && educationStep}
+            {step === EXPERIENCE && experienceStep}
             {step === REVIEW && reviewStep}
 
             {/* action bar: fixed at the bottom on phones, inline card on larger screens */}
@@ -1085,7 +1339,7 @@ export function EmployeeOnboardingPage() {
                     className="h-12 flex-1 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 px-6 text-base font-semibold text-white shadow-lg shadow-orange-200 hover:from-orange-600 hover:to-orange-700 sm:flex-none sm:px-8"
                   >
                     <span className="flex flex-col items-start leading-tight">
-                      <span>{step === EDUCATION ? 'Save & preview' : 'Save & continue'}</span>
+                      <span>{step === EXPERIENCE ? 'Save & preview' : 'Save & continue'}</span>
                       <span className="text-[11px] font-normal text-orange-100">Next: {nextLabel}</span>
                     </span>
                     <ArrowRight className="ml-3 h-5 w-5" />
@@ -1119,6 +1373,7 @@ const STEP_DETAILS = [
   { title: 'Personal information', desc: 'Address, emergency contact, ID proofs' },
   { title: 'Bank details', desc: 'Salary account & passbook' },
   { title: 'Education', desc: "10th, 12th & Bachelor's marksheets" },
+  { title: 'Work experience', desc: 'Fresher, or last 1–2 companies' },
   { title: 'Review & submit', desc: 'Check and send to HR' },
 ];
 

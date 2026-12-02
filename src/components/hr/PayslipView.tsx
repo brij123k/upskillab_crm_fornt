@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { Loader2, Printer } from 'lucide-react';
+import { Download, Loader2 } from 'lucide-react';
+import { Letterhead, Sheet } from '@/components/letters/Letterhead';
+import { buildLetterPdf, downloadBlob } from '@/lib/letterPdf';
 import logo from '@/assets/logo.png';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -226,7 +228,135 @@ export function PayslipDocument({ slip }: { slip: any }) {
   );
 }
 
-/** Dialog that loads a payslip by entry id, with Print / Save as PDF. */
+/** Shrinks its content (if needed) so it fits the 640 x 860 letterhead body. */
+function FitToBody({ children, height = 860, width = 640 }: { children: ReactNode; height?: number; width?: number }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    const fit = () => {
+      const h = el.scrollHeight;
+      setScale(h > height ? Math.max(0.6, height / h) : 1);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [height]);
+  return (
+    <div style={{ width, height, overflow: 'hidden' }}>
+      <div ref={inner} style={{ width: width / scale, transform: `scale(${scale})`, transformOrigin: '0 0' }}>{children}</div>
+    </div>
+  );
+}
+
+/** The payslip on the Upskillab letterhead (same design as the offer / relieving letters). */
+export function LetterheadPayslip({ slip }: { slip: any }) {
+  const e = slip.employee || {};
+  const earnings = (slip.earnings || []).filter((l: any) => nz(l.amount) || nz(l.arrear));
+  const deductions = (slip.deductions || []).filter((l: any) => nz(l.amount));
+  const employer = (slip.employerContributions || []).filter((l: any) => nz(l.amount));
+  const showArrear = earnings.some((l: any) => nz(l.arrear));
+  const t = slip.totals || {};
+  const info: [string, any][] = [
+    ['Employee ID', e.code],
+    ['Employee Name', e.name],
+    ['Designation', e.designation],
+    ['Department', e.department],
+    ['Date of Joining', e.dateOfJoining ? fmtDate(e.dateOfJoining) : null],
+    ['PAN No.', e.pan],
+    ['Bank Name', e.bankName],
+    ['Bank A/C No.', e.accountMasked],
+    ['PF UAN', e.uan],
+    ['PF A/c No.', e.pfNumber],
+    ['ESI No.', e.esiNumber],
+    ['Days / Paid / LOP', `${slip.days?.daysInMonth ?? '-'} / ${slip.days?.payableDays ?? '-'} / ${slip.days?.lopDays ?? 0}`],
+  ];
+  const shown = info.filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '');
+  return (
+    <FitToBody>
+      <div className="lh-slip">
+        <p className="ttl">SALARY SLIP</p>
+        <p className="sub">{slip.monthLabel}{slip.payslipNumber ? ` · ${slip.payslipNumber}` : ''}</p>
+        <div className="info">
+          {shown.map(([k, v]) => (
+            <div key={k}><b>{k}</b>{v}</div>
+          ))}
+        </div>
+        <div className="cols">
+          <table>
+            <thead>
+              <tr><th>Earnings</th><th className="n">Amount</th>{showArrear && <th className="n">Arrear</th>}<th className="n">YTD</th></tr>
+            </thead>
+            <tbody>
+              {earnings.map((l: any, i: number) => (
+                <tr key={i}>
+                  <td>{l.name}</td>
+                  <td className="n">{nz(l.amount) ? money(l.amount) : ''}</td>
+                  {showArrear && <td className="n">{nz(l.arrear) ? money(l.arrear) : ''}</td>}
+                  <td className="n">{money(l.ytd)}</td>
+                </tr>
+              ))}
+              <tr className="total">
+                <td>Gross Earnings</td>
+                <td className="n">{money((t.gross || 0) - (t.arrears || 0))}</td>
+                {showArrear && <td className="n">{money(t.arrears)}</td>}
+                <td className="n">{money(t.grossYtd)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <table>
+            <thead>
+              <tr><th>Deductions</th><th className="n">Amount</th><th className="n">YTD</th></tr>
+            </thead>
+            <tbody>
+              {deductions.length === 0 && <tr><td colSpan={3} style={{ textAlign: 'center', color: '#8a847b' }}>No deductions</td></tr>}
+              {deductions.map((l: any, i: number) => (
+                <tr key={i}><td>{l.name}</td><td className="n">{money(l.amount)}</td><td className="n">{money(l.ytd)}</td></tr>
+              ))}
+              {deductions.length > 0 && (
+                <tr className="total"><td>Gross Deductions</td><td className="n">{money(t.deductions)}</td><td className="n">{money(t.deductionsYtd)}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="net">
+          <div>
+            <b style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.05em', color: '#15803d' }}>Net Pay</b>
+            <div className="amt">₹ {money(t.net)}</div>
+          </div>
+          <div className="words"><b style={{ fontSize: 9, textTransform: 'uppercase', color: '#8a847b' }}>In words</b><div>{slip.netPayInWords}</div></div>
+        </div>
+        {employer.length > 0 && (
+          <div className="cols">
+            <table>
+              <thead><tr><th>Employer Contribution</th><th className="n">Amount</th><th className="n">YTD</th></tr></thead>
+              <tbody>
+                {employer.map((l: any, i: number) => (
+                  <tr key={i}><td>{l.name}</td><td className="n">{money(l.amount)}</td><td className="n">{money(l.ytd)}</td></tr>
+                ))}
+                <tr className="total"><td>Sub Total</td><td className="n">{money(t.employer)}</td><td className="n">{money(t.employerYtd)}</td></tr>
+              </tbody>
+            </table>
+            <div style={{ padding: '9px 12px', border: '1px solid #fde0cc', background: '#fff7f1', borderRadius: 6 }}>
+              <b style={{ fontSize: 9, textTransform: 'uppercase', color: '#c2410c' }}>Total CTC (month)</b>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#c2410c' }}>₹ {money(t.totalCtc)}</div>
+            </div>
+          </div>
+        )}
+        <div className="foot">
+          <span>This is a computer-generated payslip and does not require a signature.</span>
+          <span>
+            {slip.payment?.paidAt ? `Paid ${fmtDate(slip.payment.paidAt)}${slip.payment.reference ? ` · Ref ${slip.payment.reference}` : ''}` : ''}
+          </span>
+        </div>
+      </div>
+    </FitToBody>
+  );
+}
+
+/** Dialog that loads a payslip by entry id, on the letterhead, with Download PDF. */
 export function PayslipDialog({ entryId, onClose }: { entryId: string | null; onClose: () => void }) {
   const [slip, setSlip] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -245,11 +375,19 @@ export function PayslipDialog({ entryId, onClose }: { entryId: string | null; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId]);
 
-  const print = () => {
-    const prev = document.title;
-    if (slip) document.title = `Payslip_${slip.employee?.code || ''}_${slip.month}`;
-    window.print();
-    document.title = prev;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [downloading, setDownloading] = useState(false);
+  const download = async () => {
+    if (!slip) return;
+    setDownloading(true);
+    try {
+      const blob = await buildLetterPdf([pageRef.current]);
+      downloadBlob(blob, `Payslip_${slip.employee?.code || ''}_${slip.month}.pdf`);
+    } catch (e: any) {
+      toast.error(errMsg(e, 'Could not create the PDF'));
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -258,25 +396,22 @@ export function PayslipDialog({ entryId, onClose }: { entryId: string | null; on
         <DialogHeader className="flex-row items-center justify-between gap-2 space-y-0 pr-8">
           <DialogTitle>{slip ? `${slip.employee?.name} – ${slip.monthLabel}` : 'Payslip'}</DialogTitle>
           {slip && (
-            <Button size="sm" onClick={print} className="rounded-lg bg-orange-500 text-white hover:bg-orange-600">
-              <Printer className="mr-1.5 h-4 w-4" /> Print / Save PDF
+            <Button size="sm" onClick={download} disabled={downloading} className="rounded-lg bg-orange-500 text-white hover:bg-orange-600">
+              {downloading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />} Download PDF
             </Button>
           )}
         </DialogHeader>
         {loading || !slip ? (
           <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-orange-500" /></div>
         ) : (
-          <PayslipDocument slip={slip} />
+          <div className="rounded-xl bg-[#eceae6] p-3 sm:p-5">
+            <Sheet>
+              <Letterhead ref={pageRef}>
+                <LetterheadPayslip slip={slip} />
+              </Letterhead>
+            </Sheet>
+          </div>
         )}
-        <style>{`
-          @media print {
-            @page { size: A4; margin: 10mm; }
-            body * { visibility: hidden !important; }
-            #payslip-print, #payslip-print * { visibility: visible !important; }
-            #payslip-print { position: absolute; left: 0; top: 0; width: 100%; max-width: none; }
-            #payslip-print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          }
-        `}</style>
       </DialogContent>
     </Dialog>
   );

@@ -17,8 +17,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 import { MultiSelect } from '@/components/ui/multi-select';
 import {
-  Copy, ExternalLink, Link2, Loader2, Mail, RefreshCw, Unlock, Lock, CheckCircle2, AlertTriangle, Briefcase,
+  Copy, ExternalLink, Link2, Loader2, Mail, RefreshCw, Unlock, Lock, CheckCircle2, AlertTriangle, Briefcase, FileText, Undo2,
 } from 'lucide-react';
+import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import ApiConfig from '@/config/apiConfig';
 import { getDataHandlerWithToken, patchTokenDataHandler, postDataHandlerWithToken } from '@/config/services';
@@ -41,6 +42,7 @@ export const ONBOARDING_LABELS: Record<OnboardingStatus, string> = {
   not_shared: 'Not shared',
   pending: 'Link shared',
   submitted: 'Needs review',
+  changes_requested: 'Sent back for correction',
   approved: 'Approved',
 };
 
@@ -53,6 +55,7 @@ export function OnboardingBadge({ onboarding }: { onboarding?: OnboardingInfo })
         'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset',
         status === 'pending' && 'bg-sky-50 text-sky-700 ring-sky-200',
         status === 'submitted' && 'bg-amber-50 text-amber-700 ring-amber-200',
+        status === 'changes_requested' && 'bg-orange-50 text-orange-700 ring-orange-200',
         status === 'approved' && 'bg-emerald-50 text-emerald-700 ring-emerald-200',
       )}
       title={onboarding?.linkActive ? 'Onboarding link is open' : 'Onboarding link is closed'}
@@ -244,6 +247,8 @@ interface ReviewProps {
   pools?: PoolType[];
   /** Everyone the staff member can see – used as reporting-senior options. */
   users?: UserType[];
+  /** Called after a successful approval (open the offer letter next). */
+  onApproved?: (user: UserType) => void;
 }
 
 const EMPTY_ADDRESS = { addressLine1: '', addressLine2: '', city: '', state: '', country: '', pincode: '' };
@@ -267,12 +272,16 @@ const EMPTY_EMPLOYMENT = {
 
 const idOf = (v: any) => (v && typeof v === 'object' ? v._id : v) || '';
 
-export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, departments = [], pools = [], users = [] }: ReviewProps) {
+export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, onApproved, departments = [], pools = [], users = [] }: ReviewProps) {
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<'approve' | 'reopen' | null>(null);
+  const [busy, setBusy] = useState<'approve' | 'reopen' | 'changes' | null>(null);
   const [info, setInfo] = useState<OnboardingInfo | null>(null);
   const [tab, setTab] = useState('employment');
-  const [activateUser, setActivateUser] = useState(true);
+  // The account is activated on the joining day (after the offer letter is accepted).
+  const activateUser = false;
+  const [experience, setExperience] = useState<any>(null);
+  const [correcting, setCorrecting] = useState(false);
+  const [note, setNote] = useState('');
   const [employment, setEmployment] = useState({ ...EMPTY_EMPLOYMENT });
   const [deptUsers, setDeptUsers] = useState<any[]>([]);
   const [loadingDeptUsers, setLoadingDeptUsers] = useState(false);
@@ -288,13 +297,15 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
 
   useEffect(() => {
     if (!open || !user) return;
-    setActivateUser(user.status !== 'active');
+    setCorrecting(false);
+    setNote('');
     setLoading(true);
     getDataHandlerWithToken(ApiConfig.getOnboarding(user._id), {}, null, true)
       .then((res: any) => {
         setInfo(res.onboarding);
         setTab(res.onboarding?.status === 'submitted' ? 'employment' : 'personal');
         const p = res.profile || {};
+        setExperience(p.experience || null);
         setForm({
           profileImage: p.profileImage || '',
           personalDetails: toPersonalDetails(p.personalDetails),
@@ -441,9 +452,10 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
         },
         true,
       );
-      toast.success(res?.message || 'Onboarding approved');
+      toast.success(res?.message || 'Onboarding approved – now generate the offer letter');
       onChanged?.();
       onOpenChange(false);
+      onApproved?.(user);
     } catch (e: any) {
       toast.error(errorMessage(e, 'Failed to approve'));
     } finally {
@@ -467,6 +479,34 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
       onOpenChange(false);
     } catch (e: any) {
       toast.error(errorMessage(e, 'Failed to re-activate link'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const sendBack = async () => {
+    if (!user) return;
+    if (!note.trim()) {
+      toast.error('Write what the employee has to correct');
+      return;
+    }
+    setBusy('changes');
+    try {
+      const res: any = await patchTokenDataHandler(ApiConfig.requestOnboardingChanges(user._id), { note: note.trim(), baseUrl: window.location.origin }, true);
+      setInfo(res.onboarding);
+      if (res?.emailSent) toast.success('Sent back – the employee got an email with your note');
+      else {
+        try {
+          await navigator.clipboard.writeText(res?.link || '');
+        } catch {
+          /* ignore */
+        }
+        toast.warning('Sent back, but the email failed – the link is copied, share it with the employee');
+      }
+      onChanged?.();
+      onOpenChange(false);
+    } catch (e: any) {
+      toast.error(errorMessage(e, 'Could not send it back'));
     } finally {
       setBusy(null);
     }
@@ -502,7 +542,9 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   {info?.status === 'approved'
                     ? 'This onboarding is already approved. Use Edit User to change details, or re-activate the link for the employee.'
-                    : 'The employee has not submitted the form yet.'}
+                    : info?.status === 'changes_requested'
+                      ? `Sent back to the employee for correction: “${info?.correctionNote || ''}”. You can approve once they submit again.`
+                      : 'The employee has not submitted the form yet.'}
                 </div>
               )}
               {form.profileImage && (
@@ -522,6 +564,7 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
                   <TabsTrigger value="bank" className={tabCls}>Bank</TabsTrigger>
                   <TabsTrigger value="education" className={tabCls}>Education</TabsTrigger>
                   <TabsTrigger value="documents" className={tabCls}>Documents</TabsTrigger>
+                  <TabsTrigger value="experience" className={tabCls}>Experience</TabsTrigger>
                 </TabsList>
                 <TabsContent value="employment">
                   <div className="rounded-xl border border-slate-200 p-4">
@@ -668,30 +711,84 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, dep
                 <TabsContent value="documents">
                   <DocumentsUpload value={form.documents} onChange={(documents) => setForm({ ...form, documents })} disabled={disabled} />
                 </TabsContent>
+                <TabsContent value="experience">
+                  <ExperienceView experience={experience} />
+                </TabsContent>
               </Tabs>
             </>
           )}
         </div>
 
         <DialogFooter className="px-6 py-4 border-t border-slate-100 bg-white">
-          <div className="flex w-full flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <Checkbox id="activate-user" checked={activateUser} onCheckedChange={(v) => setActivateUser(v === true)} disabled={disabled || !canApprove} />
-              <Label htmlFor="activate-user" className="text-sm font-normal text-slate-600">Set employee status to Active</Label>
+          {correcting ? (
+            <div className="w-full space-y-2">
+              <Label className="text-sm font-medium text-slate-700">What should the employee correct? <span className="text-red-500">*</span></Label>
+              <Textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 2000))} rows={3} placeholder="e.g. The PAN card photo is blurred – please upload a clear copy. Add your 12th marksheet." />
+              <p className="text-xs text-slate-500">The employee gets this note by email and sees it at the top of the same onboarding link, with everything they filled before.</p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+                <Button variant="ghost" onClick={() => setCorrecting(false)} disabled={disabled}>Cancel</Button>
+                <Button onClick={sendBack} disabled={disabled || !note.trim()} className="rounded-lg bg-amber-500 text-white hover:bg-amber-600">
+                  {busy === 'changes' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Undo2 className="mr-2 h-4 w-4" />}
+                  Send back to employee
+                </Button>
+              </div>
             </div>
+          ) : (
+          <div className="flex w-full flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-slate-500">After approval you generate the offer letter. The account is activated on the joining day.</p>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Button variant="outline" onClick={reopen} disabled={disabled} className="rounded-lg border-slate-200">
-                {busy === 'reopen' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Unlock className="mr-2 h-4 w-4" />}
-                Re-activate link
-              </Button>
+              {canApprove ? (
+                <Button variant="outline" onClick={() => setCorrecting(true)} disabled={disabled} className="rounded-lg border-amber-300 text-amber-700 hover:bg-amber-50">
+                  <Undo2 className="mr-2 h-4 w-4" /> Send back for correction
+                </Button>
+              ) : (
+                <Button variant="outline" onClick={reopen} disabled={disabled} className="rounded-lg border-slate-200">
+                  {busy === 'reopen' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Unlock className="mr-2 h-4 w-4" />}
+                  Re-activate link
+                </Button>
+              )}
               <Button onClick={approve} disabled={disabled || !canApprove} className="rounded-lg bg-orange-500 hover:bg-orange-600 text-white">
                 {busy === 'approve' ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
                 Approve
               </Button>
             </div>
           </div>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Read-only view of the experience the employee submitted. */
+function ExperienceView({ experience }: { experience: any }) {
+  if (!experience || typeof experience.isFresher !== 'boolean') {
+    return <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No experience details (submitted before this section was added).</p>;
+  }
+  if (experience.isFresher) return <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-700">Fresher – no previous employment.</p>;
+  const doc = (url?: string, label?: string) =>
+    url ? (
+      <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 hover:underline">
+        <FileText className="h-3.5 w-3.5" /> {label}
+      </a>
+    ) : (
+      <span key={label} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-400">No {String(label).toLowerCase()}</span>
+    );
+  return (
+    <div className="space-y-3">
+      {(experience.companies || []).map((c: any, i: number) => (
+        <div key={i} className="rounded-xl border border-slate-200 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{i === 0 ? 'Most recent company' : 'Previous company'}</p>
+          <p className="mt-1 text-sm font-semibold text-slate-800">{c.companyName || '—'}</p>
+          <p className="text-sm text-slate-600">{c.designation || '—'} · CTC ₹{Number(c.ctc || 0).toLocaleString('en-IN')} / year</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {doc(c.offerLetter, 'Offer letter')}
+            {doc(c.experienceLetter, 'Experience letter')}
+            {doc(c.relievingLetter, 'Relieving letter')}
+            {[0, 1, 2].map((j) => doc((c.salarySlips || [])[j], `Salary slip ${j + 1}`))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

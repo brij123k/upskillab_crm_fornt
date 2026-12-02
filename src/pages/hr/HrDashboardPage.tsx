@@ -9,6 +9,7 @@ import {
   CalendarClock,
   ClipboardCheck,
   DoorOpen,
+  FileSignature,
   LayoutDashboard,
   Loader2,
   PartyPopper,
@@ -34,6 +35,14 @@ interface HrDashboard {
   onLeaveToday: (Person & { leaveType?: string; from?: string; to?: string })[];
   pendingLeaves: number;
   onboarding: { linkShared: number; awaitingReview: number; awaitingReviewList: (Person & { submittedAt?: string })[] };
+  offers?: {
+    notSent: number;
+    awaitingResponse: number;
+    accepted: number;
+    declined: number;
+    readyToJoin: number;
+    joiningSoon: (Person & { joiningDate?: string; designation?: string; accountApproved?: boolean })[];
+  };
   exits: {
     pending: number;
     pendingList: { _id: string; employee: Person; status: string; lastWorkingDay?: string; reasonCategory?: string }[];
@@ -191,6 +200,26 @@ export function HrDashboardPage() {
               link={`/${panel}/users`}
               empty={`No submitted onboarding forms. ${data.onboarding.linkShared} link(s) still with employees.`}
               items={data.onboarding.awaitingReviewList.map((p) => ({ key: p._id, left: who(p), right: p.submittedAt ? `Submitted ${fmtDate(p.submittedAt)}` : 'Submitted' }))}
+            />
+            <ListCard
+              icon={FileSignature}
+              title="Offer letters & joining"
+              link={`/${panel}/users`}
+              empty={
+                data.offers
+                  ? `${data.offers.notSent} offer letter(s) not sent · ${data.offers.awaitingResponse} awaiting reply · ${data.offers.declined} declined`
+                  : 'No offer letters yet.'
+              }
+              items={[
+                ...(data.offers && (data.offers.notSent || data.offers.awaitingResponse)
+                  ? [{ key: 'summary', left: <span className="text-rose-700">{data.offers.notSent} not sent · {data.offers.awaitingResponse} awaiting reply</span>, right: `${data.offers.declined} declined` }]
+                  : []),
+                ...(data.offers?.joiningSoon || []).map((p) => ({
+                  key: p._id,
+                  left: who(p),
+                  right: `${p.accountApproved ? 'Account approved' : 'Accepted – approve account'}${p.joiningDate ? ` · joins ${fmtDate(p.joiningDate)}` : ''}`,
+                })),
+              ]}
             />
             <ListCard
               icon={DoorOpen}
