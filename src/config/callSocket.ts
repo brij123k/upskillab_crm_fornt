@@ -4,7 +4,7 @@ import { getToken } from '@/auth';
 
 let callSocket: Socket | null = null;
 
-const SOCKET_URL ='https://crm.upskillab.in';
+const SOCKET_URL = import.meta.env.VITE_API_URL || 'https://crm.upskillab.in';
 // const SOCKET_URL ='http://localhost:3000';
 export function connectCallSocket(handlers: {
   onCallCompleted?: (data: any) => void;

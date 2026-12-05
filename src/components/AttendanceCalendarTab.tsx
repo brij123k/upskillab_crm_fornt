@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { KraLevelCheck } from '@/components/KraLevelCheck';
 import { getDataHandlerWithToken, patchTokenDataHandler } from '@/config/services';
 import ApiConfig from '@/config/apiConfig';
 import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
@@ -179,6 +180,10 @@ const getStatusColor = (status: string) => {
       return 'text-blue-600 bg-blue-50 border-blue-200';
     case 'holiday':
       return 'text-orange-600 bg-orange-50 border-orange-200';
+    case 'late':
+      return 'text-sky-600 bg-sky-50 border-sky-200';
+    case 'other':
+      return 'text-violet-600 bg-violet-50 border-violet-200';
     case 'logged_in':
       return 'text-purple-600 bg-purple-50 border-purple-200';
     default:
@@ -199,6 +204,10 @@ const getStatusLabel = (status: string) => {
       return 'Week Off';
     case 'holiday':
       return 'Holiday';
+    case 'late':
+      return 'Late';
+    case 'other':
+      return 'Other';
     case 'logged_in':
       return 'Logged In';
     default:
@@ -763,6 +772,8 @@ export function AttendanceCalendarTab({
                       </p>
                     </div>
                   </div>
+
+                  <KraLevelCheck levels={(selectedRecord.kraResult as any).levels} />
 
                   {selectedRecord.kraResult.metrics && (
                     <div className="border-t border-slate-200 pt-3">

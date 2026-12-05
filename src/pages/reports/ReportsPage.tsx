@@ -12,7 +12,8 @@ import {
   Calendar,
   Award,
   FileText,
-  GraduationCap
+  GraduationCap,
+  Target
 } from 'lucide-react';
 import { hasPermission } from '@/utils/permissions';
 
@@ -30,6 +31,7 @@ import {
   SourceCampaignComparisonReport,
   SalarySheetReport,
   RevenueTargetReport,
+  OrderTargetReport,
   StateWiseReport,
   StateWiseEmployeeReport,
   EnrolledStagesReport
@@ -46,6 +48,7 @@ const REPORTS = [
   { id: 'pool-stages',             name: 'Pools',                             icon: Building2,   component: PoolStagesReport,            permission: { module: 'reports', action: 'pool-stages' } },
   { id: 'pool-revenue',            name: 'Revenue',                           icon: IndianRupee, component: PoolRevenueReport,           permission: { module: 'reports', action: 'pool-revenue' } },
   { id: 'revenue-target-report',   name: 'Employee Tgt vs Ach',               icon: IndianRupee, component: RevenueTargetReport,         permission: { module: 'reports', action: 'revenue-target-report' } },
+  { id: 'order-target-report',     name: 'Order Report',                      icon: Target,      component: OrderTargetReport,           permission: { module: 'reports', action: 'order-target-report' } },
   { id: 'utilization',             name: 'Employee Efforts',                  icon: PhoneCall,   component: UtilizationReport,           permission: { module: 'reports', action: 'utilization' } },
   { id: 'consultant-performance',  name: 'Employee Performance',              icon: Award,       component: ConsultantPerformanceReport, permission: { module: 'reports', action: 'consultant-performance' } },
   { id: 'daily-utilization',       name: 'Emp Inputs',                        icon: Calendar,    component: DailyUtilizationReport,      permission: { module: 'reports', action: 'daily-utilization' } },

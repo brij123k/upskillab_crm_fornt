@@ -33,6 +33,7 @@ import {
     AlertTriangle,
     UserCheck,
     FileDown,
+    GraduationCap,
 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import {
@@ -74,9 +75,20 @@ import {
     draftFromOrder,
     emptyPaymentSources,
     extractApiError,
+    formatDateShort,
+    formatINR,
+    toDateInput,
     toMoney,
+    todayInput,
     validateDraft,
 } from '@/lib/orderPayments';
+import {
+    OrderStage,
+    OrderStageSwitch,
+    RegistrationFields,
+    RegistrationInput,
+    registrationErrors,
+} from '@/components/orders/OrderStageSwitch';
 
 interface PaymentType {
     _id: string;
@@ -196,6 +208,12 @@ interface OrderType {
     invoiceSentAt?: string;
     GSTEnabled?: boolean;
     GSTAmount?: number;
+    /** 'Registration' = only the registration amount taken; missing = Admission (older orders). */
+    orderType?: OrderStage;
+    registrationAmount?: number;
+    registrationDate?: string;
+    admissionDate?: string;
+    leadId?: number;
 }
 
 interface LeadType {
@@ -252,6 +270,11 @@ interface OrderForm {
     remarks: string;
     /** Lumpsum payments, loans, subscriptions and credits (order payments v2). */
     payments: PaymentSourcesDraft;
+    /** Registration (registration amount only) or Admission (full payment plan). */
+    orderType: OrderStage;
+    registration: RegistrationInput;
+    /** Lead the order is created from (logged in the lead history). */
+    leadId?: number;
 }
 
 /** Payment modes an order can be filtered by (matches paymentMode or any of paymentModes). */
@@ -283,7 +306,25 @@ const emptyOrderForm = (): OrderForm => ({
     feeDepositDate: new Date().toISOString().slice(0, 16),
     remarks: '',
     payments: emptyPaymentSources(),
+    orderType: 'Admission',
+    registration: { registrationAmount: 0, registrationDate: todayInput(), registrationMode: 'UPI' },
+    leadId: undefined,
 });
+
+/** Result of GET /order/lookup/student. */
+interface StudentLookup {
+    found: boolean;
+    accessible?: boolean;
+    orderType?: OrderStage;
+    orderId?: string;
+    counsellorName?: string;
+    studentName?: string;
+    registrationAmount?: number;
+    registrationDate?: string;
+    order?: OrderType;
+}
+
+const isRegistrationOrder = (order?: { orderType?: string } | null) => order?.orderType === 'Registration';
 
 interface Filters {
     search: string;
@@ -294,6 +335,7 @@ interface Filters {
     toDate: string;
     counsellorId: string;
     groupFilter: boolean;
+    orderType: string;
     page: number;
     limit: number;
 }
@@ -356,6 +398,7 @@ export function OrderManagementPage() {
         toDate: '',
         counsellorId: 'all',
         groupFilter: false,
+        orderType: 'all',
         page: 1,
         limit: 10
     });
@@ -376,6 +419,10 @@ export function OrderManagementPage() {
     const [subscriptionEntryId, setSubscriptionEntryId] = useState('');
 
     const [addingOrder, setAddingOrder] = useState(false);
+    // Create form: a Registration of this student being completed as the admission
+    const [convertingOrder, setConvertingOrder] = useState<OrderType | null>(null);
+    const [studentNotice, setStudentNotice] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
+    const [lookingUpStudent, setLookingUpStudent] = useState(false);
     const [updatingOrder, setUpdatingOrder] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
     const [leadSearchTerm, setLeadSearchTerm] = useState('');
@@ -403,6 +450,7 @@ export function OrderManagementPage() {
     if (filters.search) params.search = filters.search;
     if (filters.paymentMode && filters.paymentMode !== "all") params.paymentMode = filters.paymentMode;
     if (filters.status && filters.status !== "all") params.status = filters.status;
+    if (filters.orderType && filters.orderType !== "all") params.orderType = filters.orderType;
     if (filters.dateFilter === "custom") {
       if (filters.fromDate) params.fromDate = filters.fromDate;
       if (filters.toDate) params.toDate = filters.toDate;
@@ -565,7 +613,104 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             mobile: selectedLead.phone,
             email: selectedLead.email,
             studentName: selectedLead.name,
+            leadId: selectedLead.leadId,
         });
+        lookupStudent({ leadId: selectedLead.leadId, email: selectedLead.email, mobile: selectedLead.phone });
+    };
+
+    /** Form values of an existing order (edit, or registration -> admission). */
+    const formFromOrder = (order: OrderType, payments: PaymentSourcesDraft, stage: OrderStage): OrderForm => {
+        const regEntry = payments.lumpsumPayments[0];
+        return {
+            mobile: order.mobile,
+            email: order.email,
+            studentName: order.studentName,
+            fatherName: order.fatherName || '',
+            dob: order.dob ? new Date(order.dob).toISOString().slice(0, 10) : '',
+            education: order.education || '',
+            address: order.address || '',
+            city: order.city || '',
+            state: order.state || '',
+            courseVertical: (order.courseVertical as any)?._id || (order.courseVertical as any) || '',
+            courseName: order.courseName,
+            courseDuration: order.courseDuration,
+            totalFee: order.totalFee,
+            discount: order.discount,
+            GSTEnabled: order.GSTEnabled || false,
+            GSTAmount: order.GSTAmount || 0,
+            orderDate: new Date(order.orderDate).toISOString().slice(0, 16),
+            feeDepositDate: new Date(order.feeDepositDate || order.orderDate).toISOString().slice(0, 16),
+            remarks: order.remarks || '',
+            payments,
+            orderType: stage,
+            registration: {
+                registrationAmount: toMoney(order.registrationAmount ?? regEntry?.registrationAmount),
+                registrationDate: toDateInput(order.registrationDate || regEntry?.paymentDate || order.orderDate) || todayInput(),
+                registrationMode: regEntry?.paymentMode || 'UPI',
+            },
+            leadId: order.leadId,
+        };
+    };
+
+    /** Registration of this student -> fill the create form and switch it to Admission. */
+    const openRegistrationAsAdmission = async (order: OrderType) => {
+        try {
+            setLookingUpStudent(true);
+            const financials: OrderFinancials = await getDataHandlerWithToken(ApiConfig.getOrderFinancials(order._id), null, null, true);
+            setOrderForm(formFromOrder(order, draftFromOrder(financials), 'Admission'));
+            setConvertingOrder(order);
+            setStudentNotice({
+                tone: 'info',
+                text: `Registration of ${formatINR(order.registrationAmount || 0)} paid on ${formatDateShort(order.registrationDate || order.orderDate)} found. The details are filled in and the order is switched to Admission.`,
+            });
+            setPaymentServerErrors([]);
+        } catch (error) {
+            toast({ title: "Error", description: extractApiError(error, "Could not load the registration").message, variant: "destructive" });
+        } finally {
+            setLookingUpStudent(false);
+        }
+    };
+
+    /** Looks for an existing order of the student (lead / email / mobile). */
+    const lookupStudent = async (q: { leadId?: number; email?: string; mobile?: string }) => {
+        if (!createModalOpen) return;
+        const params: Record<string, any> = {};
+        if (q.leadId) params.leadId = q.leadId;
+        if (q.email?.trim()) params.email = q.email.trim();
+        if ((q.mobile || '').replace(/\D/g, '').length >= 10) params.mobile = q.mobile;
+        if (!Object.keys(params).length) return;
+        try {
+            setLookingUpStudent(true);
+            const res: StudentLookup = await getDataHandlerWithToken(ApiConfig.orderLookupStudent, params, null, true);
+            if (!res?.found) {
+                if (convertingOrder) {
+                    // a different student now: back to a new order
+                    setConvertingOrder(null);
+                    setOrderForm(prev => ({ ...prev, payments: emptyPaymentSources(), orderType: 'Admission' }));
+                }
+                setStudentNotice(null);
+                return;
+            }
+            if (res.orderType === 'Registration' && res.accessible && res.order) {
+                if (convertingOrder?._id !== res.order._id) await openRegistrationAsAdmission(res.order);
+                return;
+            }
+            if (res.orderType === 'Registration') {
+                setStudentNotice({
+                    tone: 'warn',
+                    text: `${res.studentName || 'This student'} already has a registration under ${res.counsellorName || 'another counsellor'}. Ask them or their senior to complete the admission.`,
+                });
+            } else {
+                setStudentNotice({
+                    tone: 'warn',
+                    text: `${res.studentName || 'This student'} already has an admission order${res.counsellorName ? ` (by ${res.counsellorName})` : ''}. A second order with the same email cannot be created.`,
+                });
+            }
+        } catch {
+            // lookup is a convenience only
+        } finally {
+            setLookingUpStudent(false);
+        }
     };
 
     // Handle course selection from search input
@@ -584,8 +729,38 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     // The order remark is mandatory; the credit remark is checked in validateDraft.
     const getPaymentErrors = () => [
         ...(orderForm.remarks?.trim() ? [] : ['Order remark is required']),
-        ...validateDraft(orderForm.payments, calculateFinalFee()),
+        ...(orderForm.orderType === 'Registration'
+            ? registrationErrors(orderForm.registration, calculateFinalFee())
+            : validateDraft(orderForm.payments, calculateFinalFee())),
     ];
+
+    /**
+     * Registration payment as the API arrays: one lumpsum entry whose registration
+     * amount is what was paid. An existing entry is sent with only what changed.
+     */
+    const buildRegistrationPayload = (form: OrderForm) => {
+        const reg = form.registration;
+        const existing = form.payments.lumpsumPayments[0];
+        const draft: PaymentSourcesDraft = {
+            ...emptyPaymentSources(),
+            lumpsumPayments: [
+                {
+                    ...(existing || { key: 'registration', remarks: 'Registration amount' }),
+                    registrationAmount: toMoney(reg.registrationAmount),
+                    amountReceived: toMoney(reg.registrationAmount),
+                    paymentDate: reg.registrationDate,
+                    paymentMode: reg.registrationMode || 'UPI',
+                    remarks: existing?.remarks || 'Registration amount',
+                } as any,
+            ],
+        };
+        return {
+            orderType: 'Registration',
+            registrationAmount: toMoney(reg.registrationAmount),
+            registrationDate: new Date(`${reg.registrationDate}T12:00:00`).toISOString(),
+            ...buildPaymentSourcesPayload(draft),
+        };
+    };
 
     const showApiError = (error: any, fallback: string) => {
         const { message, errors } = extractApiError(error, fallback);
@@ -619,6 +794,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             }
 
             const finalFee = calculateFinalFee();
+            const isRegistration = orderForm.orderType === 'Registration';
             const dataToSend: any = {
                 mobile: orderForm.mobile,
                 email: orderForm.email,
@@ -640,16 +816,24 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 remarks: orderForm.remarks,
                 GSTEnabled: orderForm.GSTEnabled,
                 GSTAmount: orderForm.GSTAmount,
+                ...(orderForm.leadId ? { leadId: Number(orderForm.leadId) } : {}),
                 // paymentMode is derived by the API from the sources
-                ...buildPaymentSourcesPayload(orderForm.payments),
+                ...(isRegistration
+                    ? buildRegistrationPayload(orderForm)
+                    : { orderType: 'Admission', ...buildPaymentSourcesPayload(orderForm.payments) }),
             };
 
-            await postDataHandlerWithToken("Order", dataToSend);
-
-            toast({
-                title: "Success",
-                description: "Order created successfully",
-            });
+            if (convertingOrder) {
+                // Same record: the registration becomes the admission (history kept).
+                await postDataHandlerWithToken(ApiConfig.convertOrderToAdmission(convertingOrder._id), { ...dataToSend, orderType: 'Admission' }, true);
+                toast({ title: "Admission created", description: "The registration was completed as the admission order." });
+            } else {
+                await postDataHandlerWithToken("Order", dataToSend);
+                toast({
+                    title: "Success",
+                    description: isRegistration ? "Registration created. Complete the admission later from the same student." : "Order created successfully",
+                });
+            }
 
             resetForm();
             setCreateModalOpen(false);
@@ -698,8 +882,14 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 remarks: orderForm.remarks,
                 GSTEnabled: orderForm.GSTEnabled,
                 GSTAmount: orderForm.GSTAmount,
+                // Registration stays a registration, or (switched to Admission) is converted.
                 // Items with _id update, items without _id are added, missing items are removed.
-                ...buildPaymentSourcesPayload(orderForm.payments),
+                ...(isRegistrationOrder(selectedOrder) && orderForm.orderType === 'Registration'
+                    ? buildRegistrationPayload(orderForm)
+                    : {
+                        ...(isRegistrationOrder(selectedOrder) ? { orderType: 'Admission' } : {}),
+                        ...buildPaymentSourcesPayload(orderForm.payments),
+                    }),
             };
             const endpoint = ApiConfig.updateOrder(selectedOrder._id);
             await patchTokenDataHandler(endpoint, dataToSend, true);
@@ -726,9 +916,9 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         }
     })();
     const currentUserId = String(currentUser?.id || currentUser?._id || '');
-    // Admin gives the final approval; everyone else with approve access gives the HR approval.
+    // Admin gives the final approval; a senior of the creator with order approve access gives the manager approval.
     const isAdminApprover = currentUser?.role?.name === 'Admin' || !!currentUser?.role?.isSuperAdmin;
-    const canHrApprove = !isAdminApprover &&
+    const canManagerApprove = !isAdminApprover &&
         (hasPermission(permissions, 'orders', 'approve') || hasPermission(permissions, 'orders', 'manager_approve'));
 
     // Manager (first-level) approval; the order still needs the admin approval
@@ -736,7 +926,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         try {
             setApprovingOrder(true);
             await patchTokenDataHandler(ApiConfig.managerApproveOrder(orderId), null, true);
-            toast({ title: "HR approved", description: "The order now waits for admin approval." });
+            toast({ title: "Manager approved", description: "The order now waits for admin approval." });
             fetchOrders();
         } catch (error: any) {
             const { message, errors } = extractApiError(error, "Failed to approve the order");
@@ -860,40 +1050,23 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     const resetForm = () => {
         setOrderForm(emptyOrderForm());
         setPaymentServerErrors([]);
+        setConvertingOrder(null);
+        setStudentNotice(null);
     };
 
     // Edit order - populate form (payment entries come from /financials so legacy orders work too)
     const handleEditOrder = async (order: OrderType) => {
         setSelectedOrder(order);
         setPaymentServerErrors([]);
-        setOrderForm({
-            mobile: order.mobile,
-            email: order.email,
-            studentName: order.studentName,
-            fatherName: order.fatherName,
-            dob: order.dob ? new Date(order.dob).toISOString().slice(0, 10) : '',
-            education: order.education,
-            address: order.address,
-            city: order.city,
-            state: order.state,
-            courseVertical: order.courseVertical?._id || '',
-            courseName: order.courseName,
-            courseDuration: order.courseDuration,
-            totalFee: order.totalFee,
-            discount: order.discount,
-            GSTEnabled: order.GSTEnabled || false,
-            GSTAmount: order.GSTAmount || 0,
-            orderDate: new Date(order.orderDate).toISOString().slice(0, 16),
-            feeDepositDate: new Date(order.feeDepositDate).toISOString().slice(0, 16),
-            remarks: order.remarks || '',
-            payments: draftFromOrder(order),
-        });
+        const stage: OrderStage = isRegistrationOrder(order) ? 'Registration' : 'Admission';
+        setOrderForm(formFromOrder(order, draftFromOrder(order), stage));
         setEditModalOpen(true);
 
         try {
             setLoadingEditPayments(true);
             const financials: OrderFinancials = await getDataHandlerWithToken(ApiConfig.getOrderFinancials(order._id), null, null, true);
-            setOrderForm(prev => ({ ...prev, payments: draftFromOrder(financials) }));
+            const payments = draftFromOrder(financials);
+            setOrderForm(prev => ({ ...prev, payments, registration: formFromOrder(order, payments, stage).registration }));
         } catch (error) {
             toast({
                 title: "Error",
@@ -1194,6 +1367,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             toDate: '',
             counsellorId: 'all',
             groupFilter: false,
+            orderType: 'all',
             page: 1,
             limit: 10
         });
@@ -1326,6 +1500,24 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             {PAYMENT_MODE_FILTERS.map(mode => (
               <SelectItem key={mode} value={mode}>{mode}</SelectItem>
             ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* Registration / Admission */}
+      <div>
+        <Label className="text-xs font-semibold text-slate-500 uppercase">Order Type</Label>
+        <Select
+          value={filters.orderType}
+          onValueChange={(value) => handleFilterChange('orderType', value)}
+        >
+          <SelectTrigger className="mt-1.5 rounded-xl">
+            <SelectValue placeholder="All" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All</SelectItem>
+            <SelectItem value="Registration">Registration</SelectItem>
+            <SelectItem value="Admission">Admission</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -1544,8 +1736,16 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
               </TableCell>
               <TableCell>
                 <div className="flex flex-col gap-1">
+                  {isRegistrationOrder(order) && (
+                    <span
+                      title="Only the registration amount is taken. It is approved by the manager and admin now, and again when it becomes the admission."
+                      className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700 ring-1 ring-inset ring-violet-200"
+                    >
+                      Registration · {formatINR(order.registrationAmount || 0)}
+                    </span>
+                  )}
                   {[
-                    { label: 'HR', done: !!(order.managerApproved || order.Approved), by: order.managerApprovedBy?.name },
+                    { label: 'Manager', done: !!(order.managerApproved || order.Approved), by: order.managerApprovedBy?.name },
                     { label: 'Admin', done: !!order.Approved, by: order.approvedBy?.name },
                   ].map((step) => (
                     <span
@@ -1587,17 +1787,32 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       <Edit className="w-4 h-4 text-slate-400" />
                     </Button>
                   )}
-                  {canHrApprove && !order.Approved && !order.managerApproved &&
+                  {isRegistrationOrder(order) && hasPermission(permissions, 'orders', 'create') && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        resetForm();
+                        setCreateModalOpen(true);
+                        openRegistrationAsAdmission(order);
+                      }}
+                      className="h-8 gap-1 rounded-lg border-violet-200 px-2 text-xs font-semibold text-violet-700 hover:bg-violet-50 hover:text-violet-800"
+                      title="Complete this registration as the admission"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" /> Admission
+                    </Button>
+                  )}
+                  {canManagerApprove && !order.Approved && !order.managerApproved &&
                     String(order.counsellorId?._id || order.counsellorId) !== currentUserId && (
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => handleManagerApprove(order._id)}
                       className="h-8 gap-1 rounded-lg border-sky-200 px-2 text-xs font-semibold text-sky-700 hover:bg-sky-50 hover:text-sky-800"
-                      title="HR approval (admin approval still required)"
+                      title="Manager approval (admin approval still required)"
                       disabled={approvingOrder}
                     >
-                      <UserCheck className="w-3.5 h-3.5" /> HR
+                      <UserCheck className="w-3.5 h-3.5" /> Manager
                     </Button>
                   )}
                   {isAdminApprover && !order.Approved && (
@@ -1606,7 +1821,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       size="sm"
                       onClick={() => handleApproveOrder(order._id, order.Approved)}
                       className="h-8 gap-1 rounded-lg border-emerald-200 px-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                      title={order.managerApproved ? "Final approval – emails the invoice" : "Final approval (also marks the HR step) – emails the invoice"}
+                      title={order.managerApproved ? "Final approval – emails the invoice" : "Final approval (also marks the manager step) – emails the invoice"}
                       disabled={approvingOrder}
                     >
                       <ShieldCheck className="w-3.5 h-3.5" /> Admin
@@ -1720,11 +1935,26 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
     
     <DialogHeader>
-      <DialogTitle className="text-xl">Create New Order</DialogTitle>
-      <DialogDescription>Fill in the details to create a new order</DialogDescription>
+      <DialogTitle className="text-xl">{convertingOrder ? 'Complete Admission' : 'Create New Order'}</DialogTitle>
+      <DialogDescription>
+        {convertingOrder
+          ? `Registration of ${convertingOrder.studentName} – add the admission payment plan`
+          : 'Search the lead first: an existing registration is filled in automatically'}
+      </DialogDescription>
     </DialogHeader>
 
     <div className="space-y-6 py-2">
+      {(studentNotice || lookingUpStudent) && (
+        <div
+          className={cn(
+            "flex items-start gap-2 rounded-xl border px-4 py-3 text-sm",
+            studentNotice?.tone === 'warn' ? "border-amber-200 bg-amber-50 text-amber-800" : "border-violet-200 bg-violet-50 text-violet-800"
+          )}
+        >
+          {lookingUpStudent ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" /> : studentNotice?.tone === 'warn' ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> : <GraduationCap className="mt-0.5 h-4 w-4 shrink-0" />}
+          <span>{lookingUpStudent && !studentNotice ? 'Checking for an existing order of this student…' : studentNotice?.text}</span>
+        </div>
+      )}
       {/* Student Information */}
       <div className="bg-white border-0 shadow-sm rounded-xl p-5">
         <h3 className="text-base font-semibold text-slate-800 mb-4">Student Information</h3>
@@ -1798,6 +2028,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             <Input
               value={orderForm.mobile}
               onChange={(e) => setOrderForm({ ...orderForm, mobile: e.target.value })}
+              onBlur={() => !convertingOrder && lookupStudent({ mobile: orderForm.mobile })}
               placeholder="Enter mobile number"
               className="mt-1.5 rounded-xl border-slate-200"
             />
@@ -1808,6 +2039,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
               type="email"
               value={orderForm.email}
               onChange={(e) => setOrderForm({ ...orderForm, email: e.target.value })}
+              onBlur={() => !convertingOrder && lookupStudent({ email: orderForm.email })}
               placeholder="Enter email address"
               className="mt-1.5 rounded-xl border-slate-200"
             />
@@ -2016,23 +2248,53 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
       </div>
 
       {/* Payment Information */}
-      <div className="bg-white border-0 shadow-sm rounded-xl p-5">
-        <h3 className="text-base font-semibold text-slate-800">Payment Information</h3>
-        <p className="text-xs text-slate-500 mb-4">
-          Combine any payment sources. Lumpsum + loans + subscriptions + credits must equal the final fee exactly.
-        </p>
-        <PaymentSourcesEditor
-          value={orderForm.payments}
-          onChange={(payments) => {
-            setOrderForm(prev => ({ ...prev, payments }));
-            if (paymentServerErrors.length) setPaymentServerErrors([]);
-          }}
-          finalFee={calculateFinalFee()}
-          loanPartners={loanPartners}
-          loadingLoanPartners={loadingLoanPartners}
-          disabled={addingOrder}
-          serverErrors={paymentServerErrors}
-        />
+      <div className="bg-white border-0 shadow-sm rounded-xl p-4 sm:p-5">
+        <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold text-slate-800">Payment Information</h3>
+            <p className="text-xs text-slate-500">
+              {orderForm.orderType === 'Registration'
+                ? 'Only the registration amount is recorded now.'
+                : 'Combine any payment sources. Lumpsum + loans + subscriptions + credits must equal the final fee exactly.'}
+            </p>
+          </div>
+          <OrderStageSwitch
+            value={orderForm.orderType}
+            onChange={(orderType) => setOrderForm(prev => ({ ...prev, orderType }))}
+            disabled={addingOrder}
+            lockedReason={convertingOrder ? 'Registration found – this order is completed as the admission.' : undefined}
+          />
+        </div>
+        {orderForm.orderType === 'Registration' ? (
+          <RegistrationFields
+            value={orderForm.registration}
+            onChange={(registration) => setOrderForm(prev => ({ ...prev, registration }))}
+            finalFee={calculateFinalFee()}
+            disabled={addingOrder}
+          />
+        ) : (
+          <>
+            {convertingOrder && (
+              <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-xs text-violet-800">
+                The registration of <b>{formatINR(convertingOrder.registrationAmount || 0)}</b> paid on{' '}
+                <b>{formatDateShort(convertingOrder.registrationDate || convertingOrder.orderDate)}</b> is Lumpsum #1 (registration amount).
+                Raise its amount received by the admission fee paid now, and add a loan, subscription or credit for the rest.
+              </div>
+            )}
+            <PaymentSourcesEditor
+              value={orderForm.payments}
+              onChange={(payments) => {
+                setOrderForm(prev => ({ ...prev, payments }));
+                if (paymentServerErrors.length) setPaymentServerErrors([]);
+              }}
+              finalFee={calculateFinalFee()}
+              loanPartners={loanPartners}
+              loadingLoanPartners={loadingLoanPartners}
+              disabled={addingOrder}
+              serverErrors={paymentServerErrors}
+            />
+          </>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
           <div>
@@ -2077,8 +2339,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     {addingOrder ? (
       <>
         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        Creating...
+        Saving...
       </>
+    ) : convertingOrder ? (
+      'Complete Admission'
+    ) : orderForm.orderType === 'Registration' ? (
+      'Create Registration'
     ) : (
       'Create Order'
     )}
@@ -2129,6 +2395,25 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
               </span>
             </p>
           </div>
+          <div>
+            <p className="text-xs text-slate-500 uppercase font-semibold">Stage</p>
+            <p className="mt-1 text-sm text-slate-800">
+              {isRegistrationOrder(selectedOrder) ? (
+                <span className="inline-flex items-center rounded-lg bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700">Registration (admission pending)</span>
+              ) : (
+                <>Admission{selectedOrder.admissionDate ? ` · ${formatDate(selectedOrder.admissionDate)}` : ''}</>
+              )}
+            </p>
+          </div>
+          {!!selectedOrder.registrationAmount && (
+            <div>
+              <p className="text-xs text-slate-500 uppercase font-semibold">Registration</p>
+              <p className="mt-1 text-sm text-slate-800">
+                {formatINR(selectedOrder.registrationAmount)}
+                {selectedOrder.registrationDate ? ` · paid ${formatDate(selectedOrder.registrationDate)}` : ''}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Sections: Student, Course, Payment, Additional */}
@@ -2293,7 +2578,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 <p className="text-xs text-slate-500 uppercase font-semibold mb-2">Approvals</p>
                 <div className="space-y-2">
                   {[
-                    { label: 'HR approval', done: !!(selectedOrder.managerApproved || selectedOrder.Approved), by: selectedOrder.managerApprovedBy?.name, at: selectedOrder.managerApprovedAt },
+                    { label: 'Manager approval', done: !!(selectedOrder.managerApproved || selectedOrder.Approved), by: selectedOrder.managerApprovedBy?.name, at: selectedOrder.managerApprovedAt },
                     { label: 'Admin approval', done: !!selectedOrder.Approved, by: selectedOrder.approvedBy?.name, at: selectedOrder.approvedAt },
                   ].map((step) => (
                     <div key={step.label} className="flex items-start gap-2">
@@ -2525,16 +2810,36 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
       </div>
 
       {/* Payment Information */}
-      <div className="bg-white border-0 shadow-sm rounded-xl p-5">
-        <h3 className="text-base font-semibold text-slate-800">Payment Information</h3>
-        <p className="text-xs text-slate-500 mb-4">
-          Lumpsum + loans + subscriptions + credits must equal the final fee. Removing an entry that has received money is refused.
-        </p>
+      <div className="bg-white border-0 shadow-sm rounded-xl p-4 sm:p-5">
+        <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold text-slate-800">Payment Information</h3>
+            <p className="text-xs text-slate-500">
+              {orderForm.orderType === 'Registration'
+                ? 'Registration only. Switch to Admission to complete the order.'
+                : 'Lumpsum + loans + subscriptions + credits must equal the final fee. Removing an entry that has received money is refused.'}
+            </p>
+          </div>
+          {isRegistrationOrder(selectedOrder) && (
+            <OrderStageSwitch
+              value={orderForm.orderType}
+              onChange={(orderType) => setOrderForm(prev => ({ ...prev, orderType }))}
+              disabled={updatingOrder || loadingEditPayments}
+            />
+          )}
+        </div>
         {loadingEditPayments ? (
           <div className="py-8 text-center text-sm text-slate-500">
             <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin text-orange-400" />
             Loading payment sources…
           </div>
+        ) : orderForm.orderType === 'Registration' ? (
+          <RegistrationFields
+            value={orderForm.registration}
+            onChange={(registration) => setOrderForm(prev => ({ ...prev, registration }))}
+            finalFee={calculateFinalFee()}
+            disabled={updatingOrder}
+          />
         ) : (
           <PaymentSourcesEditor
             value={orderForm.payments}
@@ -2603,6 +2908,8 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             Updating...
           </>
+        ) : isRegistrationOrder(selectedOrder) && orderForm.orderType === 'Admission' ? (
+          'Complete Admission'
         ) : (
           'Update Order'
         )}

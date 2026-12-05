@@ -48,6 +48,7 @@ import { getDataHandlerWithToken, patchTokenDataHandler, postDataHandlerWithToke
 import ApiConfig from '@/config/apiConfig';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { KraLevelCheck } from '@/components/KraLevelCheck';
 
 // Types
 type UserRef = {
@@ -576,6 +577,10 @@ export function EmployeeAttendanceLeavePage() {
         return 'bg-blue-100 border-blue-300 text-blue-700';
       case 'holiday':
         return 'bg-purple-100 border-purple-300 text-purple-700';
+      case 'late':
+        return 'bg-sky-100 border-sky-300 text-sky-700';
+      case 'other':
+        return 'bg-violet-100 border-violet-300 text-violet-700';
       case 'logged_in':
         return 'bg-cyan-100 border-cyan-300 text-cyan-700';
       default:
@@ -595,6 +600,10 @@ export function EmployeeAttendanceLeavePage() {
         return 'Week Off';
       case 'holiday':
         return 'Holiday';
+      case 'late':
+        return 'Late';
+      case 'other':
+        return 'Other';
       case 'logged_in':
         return 'Logged In';
       default:
@@ -861,6 +870,8 @@ export function EmployeeAttendanceLeavePage() {
                           </p>
                         </div>
                       </div>
+
+                      <KraLevelCheck levels={(selectedRecord.kraResult as any).levels} />
 
                       {selectedRecord.kraResult.metrics && (
                         <div className="border-t border-slate-200 pt-3">

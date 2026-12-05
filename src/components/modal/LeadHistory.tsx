@@ -8,7 +8,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Loader2, FileText, Calendar, Phone, User, RefreshCw, Clock, MessageSquare, Users, TrendingUp, Mail, Video, ClipboardList } from 'lucide-react';
+import { Loader2, FileText, Calendar, Phone, User, RefreshCw, Clock, MessageSquare, Users, TrendingUp, Mail, Video, ClipboardList, ShoppingCart } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface HistoryActionBy {
@@ -90,6 +90,8 @@ export function LeadHistoryModal({
         return <Video className="w-4 h-4 text-orange-600" />;
       case 'meet_log_feedback':
         return <ClipboardList className="w-4 h-4 text-orange-600" />;
+      case 'order_log':
+        return <ShoppingCart className="w-4 h-4 text-orange-600" />;
       default:
         return <FileText className="w-4 h-4 text-orange-600" />;
     }
@@ -115,6 +117,8 @@ export function LeadHistoryModal({
         return 'Meeting Conducted';
       case 'meet_log_feedback':
         return 'Meeting Feedback';
+      case 'order_log':
+        return 'Order';
       default:
         return actionType.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
     }
@@ -360,6 +364,60 @@ case 'status_changed':
             </div>
           </div>
         );
+
+      case 'order_log': {
+        const money = (n: any) =>
+          new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n) || 0);
+        const day = (d: any) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+        const title: Record<string, string> = {
+          registration: 'Registration created',
+          admission: 'Admission order created',
+          converted: 'Registration completed as admission',
+          updated: 'Order payments updated',
+        };
+        return (
+          <div className="space-y-3">
+            <div className="text-sm font-medium text-slate-800">{title[changes?.event] || 'Order'}</div>
+            <div className="grid grid-cols-2 gap-4">
+              {changes?.courseName && (
+                <div>
+                  <div className="text-xs text-slate-400 uppercase tracking-wide">Course</div>
+                  <div className="text-sm font-medium text-slate-800 mt-0.5">{changes.courseName}</div>
+                </div>
+              )}
+              <div>
+                <div className="text-xs text-slate-400 uppercase tracking-wide">Final fee</div>
+                <div className="text-sm font-medium text-slate-800 mt-0.5">{money(changes?.finalFee)}</div>
+              </div>
+              {!!changes?.registrationAmount && (
+                <div>
+                  <div className="text-xs text-slate-400 uppercase tracking-wide">Registration</div>
+                  <div className="text-sm font-medium text-slate-800 mt-0.5">
+                    {money(changes.registrationAmount)}{changes.registrationDate ? ` · ${day(changes.registrationDate)}` : ''}
+                  </div>
+                </div>
+              )}
+              <div>
+                <div className="text-xs text-slate-400 uppercase tracking-wide">Received so far</div>
+                <div className="text-sm font-medium text-slate-800 mt-0.5">{money(changes?.amountReceived)}</div>
+              </div>
+              {Array.isArray(changes?.paymentModes) && changes.paymentModes.length > 0 && (
+                <div className="col-span-2">
+                  <div className="text-xs text-slate-400 uppercase tracking-wide">Payment sources</div>
+                  <div className="text-sm text-slate-700 mt-0.5">{changes.paymentModes.join(', ')}</div>
+                </div>
+              )}
+            </div>
+            {reason && (
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-xs text-slate-400 uppercase tracking-wide">Order remark</div>
+                <div className="text-sm text-slate-600 mt-0.5">{reason}</div>
+              </div>
+            )}
+            <div className="text-xs text-slate-400">By: {history.actionBy?.name || 'System'}</div>
+          </div>
+        );
+      }
 
       default:
         return (

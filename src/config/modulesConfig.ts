@@ -196,6 +196,7 @@ export const modulesConfig: Record<string, ModuleConfig> = {
       { id: 'pool-stages', label: 'Report: Pools' },
       { id: 'pool-revenue', label: 'Report: Revenue' },
       { id: 'revenue-target-report', label: 'Report: Employee Tgt vs Ach' },
+      { id: 'order-target-report', label: 'Report: Order Report (team target)' },
       { id: 'utilization', label: 'Report: Employee Efforts' },
       { id: 'consultant-performance', label: 'Report: Employee Performance' },
       { id: 'daily-utilization', label: 'Report: Emp Inputs' },

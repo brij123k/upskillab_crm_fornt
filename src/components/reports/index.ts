@@ -12,6 +12,7 @@ export { SourceCampaignRevenueReport } from './SourceCampaignRevenueReport';
 export { SourceCampaignComparisonReport } from './SourceCampaignComparisonReport';
 export { SalarySheetReport } from './SalarySheetReport';
 export { RevenueTargetReport } from './RevenueTargetReport';
+export { OrderTargetReport } from './OrderTargetReport';
 export { UserActivitySummaryReport } from './UserActivitySummaryReport';
 export { EnrolledStagesReport } from './EnrolledStagesReport';
 // Shared utility functions that can be used across reports

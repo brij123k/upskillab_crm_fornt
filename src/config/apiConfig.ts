@@ -1,5 +1,7 @@
 // const url = "http://localhost:3000"
-const url = "https://crm.upskillab.in"
+// VITE_API_URL (e.g. http://localhost:3000) points a local dev run at a local backend;
+// builds without it keep using the live server.
+const url = import.meta.env.VITE_API_URL || "https://crm.upskillab.in"
 const ApiConfig = {
   url,
   login:`${url}/users/login`,
@@ -100,6 +102,12 @@ addNewLevel: `${url}/level`,
   updateOrder:(orderId:string)=>`${url}/order/${orderId}`,
   toggleOrder:(orderId:string)=>`${url}/order/approve/${orderId}`,
   managerApproveOrder:(orderId:string)=>`${url}/order/manager-approve/${orderId}`,
+  // Existing order of a student (registration to complete / admission already made)
+  orderLookupStudent:`${url}/order/lookup/student`,
+  // Registration -> Admission (create permission)
+  convertOrderToAdmission:(orderId:string)=>`${url}/order/${orderId}/admission`,
+  // Team-wise order report vs monthly revenue target
+  orderTargetReport:`${url}/order/report/target-achievement`,
   orderInvoice:(orderId:string)=>`${url}/order/${orderId}/invoice`,
   // order payments v2 (multiple sources + credits)
   getOrderFinancials:(orderId:string)=>`${url}/order/${orderId}/financials`,
