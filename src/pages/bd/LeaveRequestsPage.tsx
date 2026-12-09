@@ -22,7 +22,8 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
-  Users
+  Users,
+  Undo2
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -56,7 +57,7 @@ type LeaveRecord = {
   reportToUserId: UserRef;
   reportToUserIds?: UserRef[];
   subject: string;
-  leaveType: 'CL' | 'EL';
+  leaveType: 'CL' | 'EL' | 'CO';
   leaveFrom: string;
   leaveTo?: string;
   leaveDate?: string;
@@ -68,9 +69,20 @@ type LeaveRecord = {
   cancelReason?: string;
   cancelledAt?: string;
   cancelledBy?: string;
+  revocations?: {
+    _id: string;
+    date: string;
+    reason: string;
+    status: 'pending' | 'approved' | 'rejected';
+    requestedAt?: string;
+    reviewRemark?: string;
+  }[];
   createdAt: string;
   updatedAt: string;
 };
+
+/** One revoke request: an employee came to work on a day of an approved leave. */
+type RevokeItem = { leave: LeaveRecord; revocation: NonNullable<LeaveRecord['revocations']>[number] };
 
 type LeaveFilters = {
   status?: string;
@@ -149,6 +161,58 @@ export function LeaveRequestsPage() {
   const [processing, setProcessing] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const [revokes, setRevokes] = useState<RevokeItem[]>([]);
+  const [revokeDecision, setRevokeDecision] = useState<{ item: RevokeItem; status: 'approved' | 'rejected' } | null>(null);
+  const [revokeRemark, setRevokeRemark] = useState('');
+  const [revokeSaving, setRevokeSaving] = useState(false);
+
+  const fetchRevokes = async () => {
+    try {
+      const res = await getDataHandlerWithToken(ApiConfig.leaveRevocations, { status: 'pending' }, null, true);
+      const list: LeaveRecord[] = Array.isArray(res) ? res : res?.data || [];
+      setRevokes(
+        list.flatMap((leave) =>
+          (leave.revocations || [])
+            .filter((r) => r.status === 'pending')
+            .map((revocation) => ({ leave, revocation })),
+        ),
+      );
+    } catch {
+      setRevokes([]);
+    }
+  };
+
+  useEffect(() => {
+    fetchRevokes();
+  }, []);
+
+  const submitRevokeDecision = async () => {
+    if (!revokeDecision) return;
+    if (revokeDecision.status === 'rejected' && !revokeRemark.trim()) {
+      toast.error('Write why the revoke is rejected');
+      return;
+    }
+    try {
+      setRevokeSaving(true);
+      await patchTokenDataHandler(
+        ApiConfig.decideLeaveRevocation(revokeDecision.item.leave._id, revokeDecision.item.revocation._id),
+        { status: revokeDecision.status, ...(revokeRemark.trim() ? { reason: revokeRemark.trim() } : {}) },
+        true,
+      );
+      toast.success(
+        revokeDecision.status === 'approved'
+          ? 'Revoke approved: the day is marked by their work and 1 leave day is returned'
+          : 'Revoke rejected: the day stays as leave',
+      );
+      setRevokeDecision(null);
+      setRevokeRemark('');
+      await Promise.all([fetchRevokes(), fetchRequests(true)]);
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to save the decision');
+    } finally {
+      setRevokeSaving(false);
+    }
+  };
   const [filters, setFilters] = useState<LeaveFilters>({
     page: 1,
     limit: 10,
@@ -300,7 +364,7 @@ export function LeaveRequestsPage() {
         </div>
         <Button 
           variant="outline" 
-          onClick={() => fetchRequests(true)} 
+          onClick={() => { fetchRequests(true); fetchRevokes(); }} 
           disabled={refreshing} 
           className="gap-2 border-slate-200 hover:border-slate-300"
         >
@@ -317,6 +381,61 @@ export function LeaveRequestsPage() {
         <KpiCard icon={LRRejectedIcon} tone="rose" label="Rejected" value={stats.rejected} />
         <KpiCard icon={LRCancelledIcon} tone="teal" label="Cancelled" value={stats.cancelled} />
       </div>
+
+      {/* Revoke leave requests */}
+      {revokes.length > 0 && (
+        <Card className="border-sky-200 shadow-sm">
+          <CardHeader className="pb-3 border-b border-sky-100 bg-sky-50/60">
+            <CardTitle className="flex items-center gap-2 text-base text-sky-900">
+              <Undo2 className="h-4 w-4" /> Revoke leave requests
+              <Badge className="bg-sky-600 text-white">{revokes.length}</Badge>
+            </CardTitle>
+            <CardDescription className="text-xs">
+              These employees came to work on a day of their approved leave. Approve Revoke: the day is marked present / absent by
+              their work and 1 leave day goes back to their balance.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 p-4">
+            {revokes.map((item) => (
+              <div
+                key={item.revocation._id}
+                className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 md:flex-row md:items-center"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-slate-800">
+                    {item.leave.userId?.name || 'Employee'}
+                    {item.leave.userId?.employeeId ? (
+                      <span className="ml-1 text-xs font-normal text-slate-400">#{item.leave.userId.employeeId}</span>
+                    ) : null}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Revoke <span className="font-semibold text-slate-700">{format(new Date(item.revocation.date), 'EEE, MMM dd, yyyy')}</span>
+                    {' '}of {item.leave.leaveType} leave "{item.leave.subject}"
+                  </p>
+                  <p className="mt-1 text-xs text-slate-600">"{item.revocation.reason}"</p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => { setRevokeRemark(''); setRevokeDecision({ item, status: 'approved' }); }}
+                    className="h-8 bg-emerald-600 text-white hover:bg-emerald-700"
+                  >
+                    <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Approve Revoke
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { setRevokeRemark(''); setRevokeDecision({ item, status: 'rejected' }); }}
+                    className="h-8 border-rose-200 text-rose-700 hover:bg-rose-50"
+                  >
+                    <XCircle className="mr-1 h-3.5 w-3.5" /> Reject
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Filters */}
       <Card className="border-slate-200 shadow-sm">
@@ -374,6 +493,7 @@ export function LeaveRequestsPage() {
                     <SelectItem value=" " className="text-xs">All Types</SelectItem>
                     <SelectItem value="CL" className="text-xs">Casual Leave</SelectItem>
                     <SelectItem value="EL" className="text-xs">Earned Leave</SelectItem>
+                    <SelectItem value="CO" className="text-xs">Comp Off</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -873,6 +993,45 @@ export function LeaveRequestsPage() {
                   Reject
                 </>
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!revokeDecision} onOpenChange={(o) => !o && setRevokeDecision(null)}>
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Undo2 className="h-5 w-5 text-sky-600" />
+              {revokeDecision?.status === 'approved' ? 'Approve Revoke' : 'Reject revoke'}
+            </DialogTitle>
+            <DialogDescription>
+              {revokeDecision
+                ? `${revokeDecision.item.leave.userId?.name || 'Employee'} · ${format(new Date(revokeDecision.item.revocation.date), 'MMM dd, yyyy')}`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium">
+              {revokeDecision?.status === 'rejected' ? 'Reason *' : 'Remark (optional)'}
+            </Label>
+            <Textarea
+              rows={3}
+              value={revokeRemark}
+              onChange={(e) => setRevokeRemark(e.target.value)}
+              placeholder={revokeDecision?.status === 'rejected' ? 'Why is the revoke rejected?' : 'Any note for the employee'}
+              className="text-sm resize-none"
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setRevokeDecision(null)}>Cancel</Button>
+            <Button
+              onClick={submitRevokeDecision}
+              disabled={revokeSaving || (revokeDecision?.status === 'rejected' && !revokeRemark.trim())}
+              className={revokeDecision?.status === 'approved' ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-rose-600 text-white hover:bg-rose-700'}
+            >
+              {revokeSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {revokeDecision?.status === 'approved' ? 'Approve Revoke' : 'Reject'}
             </Button>
           </DialogFooter>
         </DialogContent>

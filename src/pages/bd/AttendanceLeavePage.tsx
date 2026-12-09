@@ -31,7 +31,11 @@ import {
   AlertTriangle,
   Edit3,
   Send,
-  Info
+  Info,
+  Gift,
+  PartyPopper,
+  Sandwich,
+  Undo2
 } from 'lucide-react';
 import { getUser } from '@/auth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -66,11 +70,18 @@ type AttendanceRecord = {
   loginTime: string;
   logoutTime?: string;
   workHours: number;
-  status: 'present' | 'absent' | 'half_day' | 'week_off' | 'logged_in' | 'holiday';
+  status: 'present' | 'absent' | 'half_day' | 'week_off' | 'logged_in' | 'holiday' | 'leave';
   date: string;
   reason?: string;
+  leaveType?: 'CL' | 'EL' | 'CO';
+  dayType?: 'week_off' | 'holiday';
+  compOff?: boolean;
   kraResult?: {
-    source?: 'holiday' | 'leave';
+    source?: 'holiday' | 'leave' | 'sandwich' | 'comp_off';
+    leave?: { leaveId?: string; leaveType?: string; leaveStatus?: string };
+    revokedLeave?: { leaveId?: string; leaveType?: string };
+    before?: string;
+    after?: string;
     holidayId?: string;
     holidayName?: string;
     holidayDescription?: string;
@@ -121,7 +132,7 @@ type LeaveRecord = {
   reportToUserId: UserRef;
   reportToUserIds?: UserRef[];
   subject: string;
-  leaveType: 'CL' | 'EL';
+  leaveType: 'CL' | 'EL' | 'CO';
   leaveFrom: string;
   leaveTo?: string;
   leaveDate?: string;
@@ -133,8 +144,41 @@ type LeaveRecord = {
   cancelReason?: string;
   cancelledAt?: string;
   cancelledBy?: string;
+  revocations?: LeaveRevocation[];
   createdAt: string;
   updatedAt: string;
+};
+
+type LeaveRevocation = {
+  _id: string;
+  date: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedAt?: string;
+  reviewedAt?: string;
+  reviewRemark?: string;
+};
+
+type CalendarHoliday = { _id: string; date: string; name: string; description?: string };
+type CalendarLeave = {
+  _id: string;
+  leaveType: 'CL' | 'EL' | 'CO';
+  status: 'pending' | 'approved';
+  subject?: string;
+  leaveFrom: string;
+  leaveTo: string;
+  revocations?: { _id: string; date: string; status: string }[];
+};
+
+const LEAVE_NAMES: Record<string, string> = { CL: 'Casual Leave', EL: 'Earned Leave', CO: 'Comp Off' };
+const LEAVE_TYPE_BADGE: Record<string, string> = {
+  CL: 'border-sky-200 text-sky-700 bg-sky-50',
+  EL: 'border-violet-200 text-violet-700 bg-violet-50',
+  CO: 'border-emerald-200 text-emerald-700 bg-emerald-50',
+};
+const dayKey = (value: string | Date) => {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 type LeaveBalance = {
@@ -147,6 +191,8 @@ type LeaveBalance = {
   year: number;
   availableCL: number;
   availableEL: number;
+  availableCompOff?: number;
+  earnedCompOff?: number;
   carriedForwardEL: number;
   encashedEL: number;
   lastCreditedMonth: number;
@@ -180,6 +226,7 @@ const ATTENDANCE_STATUS_STYLES: Record<string, string> = {
   week_off: 'bg-blue-100 text-blue-800 border-blue-200',
   holiday: 'bg-purple-100 text-purple-800 border-purple-200',
   logged_in: 'bg-cyan-100 text-cyan-800 border-cyan-200',
+  leave: 'bg-indigo-100 text-indigo-800 border-indigo-200',
 };
 
 const LEAVE_STATUS_STYLES: Record<LeaveRecord['status'], string> = {
@@ -255,8 +302,15 @@ export function EmployeeAttendanceLeavePage() {
     limit: 10,
   });
   const [showFilters, setShowFilters] = useState(false);
+  const [holidays, setHolidays] = useState<CalendarHoliday[]>([]);
+  const [monthLeaves, setMonthLeaves] = useState<CalendarLeave[]>([]);
+  // Revoke a day of an approved leave (came to work on it)
+  const [revokeLeave, setRevokeLeave] = useState<LeaveRecord | null>(null);
+  const [revokeDate, setRevokeDate] = useState('');
+  const [revokeReason, setRevokeReason] = useState('');
+  const [revokeSubmitting, setRevokeSubmitting] = useState(false);
   const [form, setForm] = useState({
-    leaveType: 'CL' as 'CL' | 'EL',
+    leaveType: 'CL' as 'CL' | 'EL' | 'CO',
     subject: '',
     leaveFrom: '',
     leaveTo: '',
@@ -271,21 +325,15 @@ export function EmployeeAttendanceLeavePage() {
   const fetchAttendance = async () => {
     try {
       setLoading(true);
-      const query: any = {};
-      if (currentMonth !== new Date().getMonth() || currentYear !== new Date().getFullYear()) {
-        query.month = currentMonth + 1;
-        query.year = currentYear;
-      }
-      
       const response = await getDataHandlerWithToken(
-        ApiConfig.myattendence,
-        query,
+        ApiConfig.attendanceCalendar,
+        { month: currentMonth + 1, year: currentYear },
         null,
         true
       );
-        console.log("response",response)
-      const data = Array.isArray(response) ? response : response?.data || [];
-      setAttendance(data);
+      setAttendance(Array.isArray(response?.records) ? response.records : []);
+      setHolidays(Array.isArray(response?.holidays) ? response.holidays : []);
+      setMonthLeaves(Array.isArray(response?.leaves) ? response.leaves : []);
     } catch (error) {
       console.error('Failed to fetch attendance:', error);
       toast.error('Failed to load attendance data');
@@ -373,10 +421,28 @@ export function EmployeeAttendanceLeavePage() {
     });
 
     // Sort by priority
-    const priority = { present: 0, half_day: 1, absent: 2, week_off: 3, holiday: 4, logged_in: 5 };
+    const priority = { present: 0, half_day: 1, leave: 2, absent: 3, week_off: 4, holiday: 5, logged_in: 6 };
     records.sort((a, b) => (priority[a.status as keyof typeof priority] || 99) - (priority[b.status as keyof typeof priority] || 99));
     
     return records.length > 0 ? records[0] : null;
+  };
+
+  /** Holiday / leave of a day, shown even before the day has an attendance record. */
+  const holidayOn = (day: number) => {
+    const key = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return holidays.find((h) => dayKey(h.date) === key) || null;
+  };
+  const leaveOn = (day: number) => {
+    const d = new Date(currentYear, currentMonth, day).getTime();
+    return (
+      monthLeaves.find((l) => {
+        const from = new Date(l.leaveFrom);
+        const to = new Date(l.leaveTo || l.leaveFrom);
+        from.setHours(0, 0, 0, 0);
+        to.setHours(0, 0, 0, 0);
+        return d >= from.getTime() && d <= to.getTime();
+      }) || null
+    );
   };
 
   // Handle date click
@@ -386,6 +452,21 @@ export function EmployeeAttendanceLeavePage() {
     if (record) {
       setSelectedRecord(record);
       setDetailOpen(true);
+      return;
+    }
+    const holiday = holidayOn(day);
+    if (holiday) {
+      toast.info(`Holiday: ${holiday.name}`, { description: holiday.description || undefined });
+      return;
+    }
+    const leave = leaveOn(day);
+    if (leave) {
+      toast.info(`${LEAVE_NAMES[leave.leaveType] || leave.leaveType} (${leave.status})`, {
+        description:
+          leave.status === 'pending'
+            ? 'Not approved yet: if you do not log in this day it is marked absent.'
+            : leave.subject || undefined,
+      });
     }
   };
 
@@ -440,9 +521,64 @@ export function EmployeeAttendanceLeavePage() {
     try {
       await patchTokenDataHandler(ApiConfig.cancelMyLeave(id), null, true);
       toast.success('Leave cancelled successfully');
-      await fetchLeaves();
+      await Promise.all([fetchLeaves(), fetchLeaveBalance(), fetchAttendance()]);
     } catch (error: any) {
       toast.error(error?.response?.data?.message || 'Failed to cancel leave');
+    }
+  };
+
+  /** Days of an approved leave that can be revoked: today or earlier, no open / approved request. */
+  const revokableDays = (leave: LeaveRecord) => {
+    const out: string[] = [];
+    const from = new Date(leave.leaveFrom || leave.leaveDate || '');
+    const to = new Date(leave.leaveTo || leave.leaveFrom || leave.leaveDate || '');
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return out;
+    const today = new Date();
+    today.setHours(23, 59, 59, 999);
+    const taken = new Set(
+      (leave.revocations || []).filter((r) => r.status !== 'rejected').map((r) => dayKey(r.date)),
+    );
+    const d = new Date(from);
+    d.setHours(0, 0, 0, 0);
+    while (d <= to && d <= today) {
+      const key = dayKey(d);
+      if (!taken.has(key)) out.push(key);
+      d.setDate(d.getDate() + 1);
+    }
+    return out;
+  };
+
+  const openRevoke = (leave: LeaveRecord) => {
+    const days = revokableDays(leave);
+    if (!days.length) {
+      toast.error('No day of this leave can be revoked yet', { description: 'Only days that have started (today or earlier) can be revoked.' });
+      return;
+    }
+    setRevokeLeave(leave);
+    setRevokeDate(days[days.length - 1]);
+    setRevokeReason('');
+  };
+
+  const submitRevoke = async () => {
+    if (!revokeLeave || !revokeDate || !revokeReason.trim()) {
+      toast.error('Pick the day and write why you worked on it');
+      return;
+    }
+    try {
+      setRevokeSubmitting(true);
+      await postDataHandlerWithToken(
+        ApiConfig.revokeMyLeave(revokeLeave._id),
+        { date: revokeDate, reason: revokeReason.trim() },
+        true,
+      );
+      toast.success('Revoke request sent', { description: 'Your approver will review it. If approved the day is marked by your work.' });
+      setRevokeLeave(null);
+      setLeaveDetailOpen(false);
+      await fetchLeaves();
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to send the revoke request');
+    } finally {
+      setRevokeSubmitting(false);
     }
   };
 
@@ -459,6 +595,11 @@ export function EmployeeAttendanceLeavePage() {
 
     if (form.leaveType === 'EL' && (leaveBalance?.availableEL ?? 0) <= 0) {
       toast.error('No EL leave remaining');
+      return;
+    }
+
+    if (form.leaveType === 'CO' && (leaveBalance?.availableCompOff ?? 0) <= 0) {
+      toast.error('No comp off remaining');
       return;
     }
 
@@ -483,8 +624,7 @@ export function EmployeeAttendanceLeavePage() {
         reason: '',
         reportToUserId: seniors[0]?._id || '',
       });
-      await fetchLeaves();
-      await fetchLeaveBalance();
+      await Promise.all([fetchLeaves(), fetchLeaveBalance(), fetchAttendance()]);
     } catch (error: any) {
       toast.error(error?.response?.data?.message || 'Failed to submit leave');
     } finally {
@@ -504,6 +644,7 @@ export function EmployeeAttendanceLeavePage() {
     
     const clRemaining = leaveBalance?.availableCL ?? 0;
     const elRemaining = leaveBalance?.availableEL ?? 0;
+    const coRemaining = leaveBalance?.availableCompOff ?? 0;
 
     return {
       approved: approved.length,
@@ -515,6 +656,8 @@ export function EmployeeAttendanceLeavePage() {
       rejectedElDays,
       clRemaining,
       elRemaining,
+      coRemaining,
+      coEarned: leaveBalance?.earnedCompOff ?? 0,
       carriedForward: leaveBalance?.carriedForwardEL ?? 0,
       encashed: leaveBalance?.encashedEL ?? 0,
       year: leaveBalance?.year ?? new Date().getFullYear(),
@@ -544,8 +687,13 @@ export function EmployeeAttendanceLeavePage() {
         label: `Earned Leave ${leaveStats.elRemaining > 0 ? `(${leaveStats.elRemaining} left)` : '(No balance)'}`,
         disabled: leaveStats.elRemaining <= 0,
       },
+      {
+        value: 'CO',
+        label: `Comp Off ${leaveStats.coRemaining > 0 ? `(${leaveStats.coRemaining} left)` : '(No balance)'}`,
+        disabled: leaveStats.coRemaining <= 0,
+      },
     ];
-  }, [leaveStats.clRemaining, leaveStats.elRemaining]);
+  }, [leaveStats.clRemaining, leaveStats.elRemaining, leaveStats.coRemaining]);
 
   // Generate calendar days
   const generateCalendarDays = () => {
@@ -583,6 +731,8 @@ export function EmployeeAttendanceLeavePage() {
         return 'bg-violet-100 border-violet-300 text-violet-700';
       case 'logged_in':
         return 'bg-cyan-100 border-cyan-300 text-cyan-700';
+      case 'leave':
+        return 'bg-indigo-100 border-indigo-300 text-indigo-700';
       default:
         return 'bg-slate-100 border-slate-300 text-slate-700';
     }
@@ -606,6 +756,8 @@ export function EmployeeAttendanceLeavePage() {
         return 'Other';
       case 'logged_in':
         return 'Logged In';
+      case 'leave':
+        return 'Leave';
       default:
         return status;
     }
@@ -662,6 +814,8 @@ export function EmployeeAttendanceLeavePage() {
                                currentMonth === new Date().getMonth() && 
                                currentYear === new Date().getFullYear();
                 const hasRequest = record ? hasAttendanceRequest(record) : false;
+                const holiday = day ? holidayOn(day) : null;
+                const leave = day ? leaveOn(day) : null;
 
                 return (
                   <div
@@ -672,15 +826,19 @@ export function EmployeeAttendanceLeavePage() {
                       "hover:scale-[1.02] hover:shadow-md",
                       day === null && "hover:bg-transparent cursor-default",
                       record && getStatusColor(record.status),
+                      !record && holiday && 'bg-purple-50 border border-purple-200 text-purple-700',
+                      !record && !holiday && leave && (leave.status === 'approved'
+                        ? 'bg-indigo-50 border border-indigo-200 text-indigo-700'
+                        : 'bg-amber-50 border border-dashed border-amber-300 text-amber-700'),
                       isToday && "ring-2 ring-orange-500 ring-offset-1",
-                      !record && day !== null && "hover:bg-slate-50 border border-dashed border-slate-200"
+                      !record && !holiday && !leave && day !== null && "hover:bg-slate-50 border border-dashed border-slate-200"
                     )}
                   >
                     {day !== null && (
                       <>
                         <div className={cn(
                           "text-sm font-medium",
-                          record ? "text-inherit" : "text-slate-400"
+                          record || holiday || leave ? "text-inherit" : "text-slate-400"
                         )}>
                           {day}
                         </div>
@@ -688,12 +846,45 @@ export function EmployeeAttendanceLeavePage() {
                           <div className="mt-1">
                             <div className="text-[10px] font-medium truncate">
                               {getStatusLabel(record.status)}
+                              {record.status === 'leave' && record.leaveType ? ` · ${record.leaveType}` : ''}
                             </div>
+                            {record.compOff && (
+                              <div className="flex items-center gap-0.5 text-[9px] font-semibold text-emerald-700 truncate">
+                                <Gift className="h-2.5 w-2.5" /> +1 Comp Off
+                              </div>
+                            )}
+                            {record.kraResult?.source === 'sandwich' && (
+                              <div className="flex items-center gap-0.5 text-[9px] font-semibold text-rose-700 truncate">
+                                <Sandwich className="h-2.5 w-2.5" /> Sandwich
+                              </div>
+                            )}
+                            {record.kraResult?.leave?.leaveStatus === 'pending' && (
+                              <div className="text-[9px] font-semibold text-amber-700 truncate">
+                                {record.kraResult.leave.leaveType} pending
+                              </div>
+                            )}
+                            {record.status === 'holiday' && record.kraResult?.holidayName && (
+                              <div className="text-[9px] truncate" title={record.reason}>{record.kraResult.holidayName}</div>
+                            )}
                             {hasRequest && (
                               <div className="absolute top-1 right-1">
                                 <AlertTriangle className="w-3 h-3 text-amber-500" />
                               </div>
                             )}
+                          </div>
+                        )}
+                        {!record && holiday && (
+                          <div className="mt-1" title={holiday.description || holiday.name}>
+                            <div className="flex items-center gap-0.5 text-[10px] font-semibold">
+                              <PartyPopper className="h-2.5 w-2.5" /> Holiday
+                            </div>
+                            <div className="text-[9px] truncate">{holiday.name}</div>
+                          </div>
+                        )}
+                        {!record && !holiday && leave && (
+                          <div className="mt-1" title={leave.subject}>
+                            <div className="text-[10px] font-semibold truncate">{leave.leaveType} leave</div>
+                            <div className="text-[9px] truncate">{leave.status === 'approved' ? 'Approved' : 'Pending'}</div>
                           </div>
                         )}
                       </>
@@ -702,6 +893,13 @@ export function EmployeeAttendanceLeavePage() {
                 );
               })
             ))}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-slate-500">
+            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded bg-indigo-200" /> Approved leave (CL / EL / CO)</span>
+            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded border border-dashed border-amber-400 bg-amber-50" /> Pending leave: absent if you do not log in</span>
+            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded bg-purple-200" /> Holiday</span>
+            <span className="flex items-center gap-1"><Gift className="h-3 w-3 text-emerald-600" /> Worked on a holiday / week off: +1 comp off</span>
+            <span className="flex items-center gap-1"><Sandwich className="h-3 w-3 text-rose-600" /> Sandwich: absent before and after a holiday / week off / leave</span>
           </div>
         </CardContent>
       </Card>
@@ -776,6 +974,28 @@ export function EmployeeAttendanceLeavePage() {
               </div>
             )}
 
+            {(selectedRecord.kraResult?.source === 'sandwich' || selectedRecord.compOff || selectedRecord.status === 'leave') && (
+              <div className={cn(
+                'rounded-xl border p-4',
+                selectedRecord.kraResult?.source === 'sandwich' ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : selectedRecord.compOff ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-800',
+              )}>
+                <p className="flex items-center gap-1.5 text-sm font-semibold">
+                  {selectedRecord.kraResult?.source === 'sandwich' ? <><Sandwich className="h-4 w-4" /> Sandwich leave policy</>
+                    : selectedRecord.compOff ? <><Gift className="h-4 w-4" /> Comp off earned (+1)</>
+                    : <><Plane className="h-4 w-4" /> {LEAVE_NAMES[selectedRecord.leaveType || ''] || 'Leave'}</>}
+                </p>
+                <p className="mt-1 text-xs">
+                  {selectedRecord.kraResult?.source === 'sandwich'
+                    ? 'You were absent (uninformed / unapproved) on both sides of this holiday, week off or leave, so it counts as absent.'
+                    : selectedRecord.compOff
+                      ? `You worked and met your KRA on a ${selectedRecord.dayType === 'holiday' ? 'holiday' : 'week off'}. One comp off leave was added to your balance.`
+                      : 'Approved leave.'}
+                </p>
+              </div>
+            )}
+
             {/* Reason */}
             {selectedRecord.reason && (
               <div>
@@ -787,7 +1007,7 @@ export function EmployeeAttendanceLeavePage() {
             )}
 
             {/* KRA Result */}
-            {selectedRecord.kraResult && (
+            {selectedRecord.kraResult && selectedRecord.kraResult.source !== 'sandwich' && (
               <div>
                 <p className="text-xs text-slate-500 uppercase font-semibold mb-3">
                   {selectedRecord.kraResult.source === 'holiday' ? 'Holiday Details' : 
@@ -848,7 +1068,7 @@ export function EmployeeAttendanceLeavePage() {
                   )}
 
                   {/* Regular KRA Result */}
-                  {!selectedRecord.kraResult.source && selectedRecord.kraResult.status && (
+                  {(!selectedRecord.kraResult.source || selectedRecord.kraResult.source === 'comp_off') && selectedRecord.kraResult.status && (
                     <>
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                         <div>
@@ -1038,11 +1258,8 @@ export function EmployeeAttendanceLeavePage() {
                 {LEAVE_STATUS_ICONS[selectedLeave.status]}
                 {statusLabel(selectedLeave.status)}
               </Badge>
-              <Badge variant="outline" className={cn(
-                'text-xs',
-                selectedLeave.leaveType === 'CL' ? 'border-sky-200 text-sky-700 bg-sky-50' : 'border-violet-200 text-violet-700 bg-violet-50'
-              )}>
-                {selectedLeave.leaveType}
+              <Badge variant="outline" className={cn('text-xs', LEAVE_TYPE_BADGE[selectedLeave.leaveType])}>
+                {LEAVE_NAMES[selectedLeave.leaveType] || selectedLeave.leaveType}
               </Badge>
               {selectedLeave.approvedBy && (
                 <Badge variant="outline" className="text-xs">
@@ -1093,13 +1310,52 @@ export function EmployeeAttendanceLeavePage() {
               </div>
               <div className="rounded-lg bg-slate-50 p-3">
                 <p className="text-xs text-muted-foreground">Type</p>
-                <p className="font-medium">{selectedLeave.leaveType}</p>
+                <p className="font-medium">{LEAVE_NAMES[selectedLeave.leaveType] || selectedLeave.leaveType}</p>
               </div>
             </div>
+
+            {!!selectedLeave.revocations?.length && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-4">
+                <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-sky-800">
+                  <Undo2 className="h-3.5 w-3.5" /> Revoke requests
+                </p>
+                <div className="space-y-2">
+                  {selectedLeave.revocations.map((r) => (
+                    <div key={r._id} className="rounded-lg bg-white p-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-700">{formatDate(r.date)}</span>
+                        <Badge className={cn('text-[10px]', LEAVE_STATUS_STYLES[r.status as LeaveRecord['status']] || '')}>
+                          {r.status === 'approved' ? 'Revoke approved' : statusLabel(r.status)}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-slate-600">{r.reason}</p>
+                      {r.reviewRemark && <p className="mt-1 text-slate-500">Approver: {r.reviewRemark}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedLeave.status === 'approved' && (
+              <p className="text-[11px] text-slate-500">
+                You can cancel an approved leave until the cancel time set in your leave policy. After that, if you came to work on a
+                leave day, use "Revoke a day": once approved, that day is marked by your work and the leave day is returned to your balance.
+              </p>
+            )}
           </div>
 
-          <DialogFooter>
-            {selectedLeave.status === 'pending' && (
+          <DialogFooter className="gap-2">
+            {selectedLeave.status === 'approved' && (
+              <Button
+                variant="outline"
+                onClick={() => openRevoke(selectedLeave)}
+                className="border-sky-200 text-sky-700 hover:bg-sky-50"
+              >
+                <Undo2 className="h-4 w-4 mr-2" />
+                Revoke a day
+              </Button>
+            )}
+            {(selectedLeave.status === 'pending' || selectedLeave.status === 'approved') && (
               <Button
                 variant="outline"
                 onClick={() => {
@@ -1207,7 +1463,7 @@ export function EmployeeAttendanceLeavePage() {
                   <Plane className="h-4 w-4 text-primary" />
                   Apply Leave
                 </CardTitle>
-                <CardDescription className="text-xs">Choose CL or EL based on your available balance</CardDescription>
+                <CardDescription className="text-xs">Choose CL, EL or Comp Off based on your available balance</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4 pt-4">
                 <div className="grid gap-3 grid-cols-2">
@@ -1215,7 +1471,7 @@ export function EmployeeAttendanceLeavePage() {
                     <Label className="text-xs font-medium">Leave Type *</Label>
                     <Select
                       value={form.leaveType}
-                      onValueChange={(value) => setForm((prev) => ({ ...prev, leaveType: value as 'CL' | 'EL' }))}
+                      onValueChange={(value) => setForm((prev) => ({ ...prev, leaveType: value as 'CL' | 'EL' | 'CO' }))}
                     >
                       <SelectTrigger className="h-9 text-sm">
                         <SelectValue placeholder="Select type" />
@@ -1320,6 +1576,14 @@ export function EmployeeAttendanceLeavePage() {
                     <p className="mt-1 text-2xl font-bold text-violet-800">{leaveStats.elRemaining}</p>
                     <p className="mt-0.5 text-[11px] text-violet-600">Available</p>
                   </div>
+                  <div className="col-span-2 rounded-xl bg-gradient-to-br from-emerald-50 to-teal-100/50 p-4 border border-emerald-200">
+                    <div className="flex items-center justify-between">
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700"><Gift className="h-3.5 w-3.5" /> Comp Off</p>
+                      <p className="text-[11px] text-emerald-600">Earned this year: {leaveStats.coEarned}</p>
+                    </div>
+                    <p className="mt-1 text-2xl font-bold text-emerald-800">{leaveStats.coRemaining}</p>
+                    <p className="mt-0.5 text-[11px] text-emerald-600">Work on a holiday / week off and meet your KRA to earn one</p>
+                  </div>
                   <div className="rounded-xl bg-gradient-to-br from-amber-50 to-amber-100/50 p-4 border border-amber-200">
                     <p className="text-xs font-medium text-amber-700">Carried Forward</p>
                     <p className="mt-1 text-2xl font-bold text-amber-800">{leaveStats.carriedForward}</p>
@@ -1407,6 +1671,7 @@ export function EmployeeAttendanceLeavePage() {
                         <SelectItem value=" " className="text-xs">All Types</SelectItem>
                         <SelectItem value="CL" className="text-xs">Casual Leave</SelectItem>
                         <SelectItem value="EL" className="text-xs">Earned Leave</SelectItem>
+                        <SelectItem value="CO" className="text-xs">Comp Off</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1453,12 +1718,17 @@ export function EmployeeAttendanceLeavePage() {
                               {LEAVE_STATUS_ICONS[leave.status]}
                               {statusLabel(leave.status)}
                             </Badge>
-                            <Badge variant="outline" className={cn(
-                              'text-xs',
-                              leave.leaveType === 'CL' ? 'border-sky-200 text-sky-700 bg-sky-50' : 'border-violet-200 text-violet-700 bg-violet-50'
-                            )}>
+                            <Badge variant="outline" className={cn('text-xs', LEAVE_TYPE_BADGE[leave.leaveType])}>
                               {leave.leaveType}
                             </Badge>
+                            {(leave.revocations || []).some((r) => r.status === 'pending') && (
+                              <Badge variant="outline" className="text-xs border-sky-200 bg-sky-50 text-sky-700">Revoke pending</Badge>
+                            )}
+                            {(leave.revocations || []).filter((r) => r.status === 'approved').length > 0 && (
+                              <Badge variant="outline" className="text-xs border-sky-200 bg-sky-50 text-sky-700">
+                                {(leave.revocations || []).filter((r) => r.status === 'approved').length} day(s) revoked
+                              </Badge>
+                            )}
                             <Badge variant="outline" className="text-xs bg-slate-50">
                               {formatRange(leave)}
                             </Badge>
@@ -1492,7 +1762,21 @@ export function EmployeeAttendanceLeavePage() {
                             <Eye className="h-3.5 w-3.5" />
                             View
                           </Button>
-                          {leave.status === 'pending' && (
+                          {leave.status === 'approved' && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRevoke(leave);
+                              }}
+                              className="h-8 text-xs border-sky-200 text-sky-700 hover:bg-sky-50"
+                            >
+                              <Undo2 className="h-3.5 w-3.5 mr-1" />
+                              Revoke
+                            </Button>
+                          )}
+                          {(leave.status === 'pending' || leave.status === 'approved') && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -1521,6 +1805,56 @@ export function EmployeeAttendanceLeavePage() {
       {renderDetailModal()}
       {renderRecheckModal()}
       {renderLeaveDetailModal()}
+
+      <Dialog open={!!revokeLeave} onOpenChange={(o) => !o && setRevokeLeave(null)}>
+        <DialogContent className="rounded-2xl max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg">
+              <Undo2 className="h-5 w-5 text-sky-600" /> Revoke a leave day
+            </DialogTitle>
+            <DialogDescription>
+              You came to work on a day of your approved leave. If your approver accepts, that day is marked present / absent by
+              your work and one {revokeLeave ? LEAVE_NAMES[revokeLeave.leaveType] || revokeLeave.leaveType : ''} day goes back to your balance.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Day *</Label>
+              <Select value={revokeDate} onValueChange={setRevokeDate}>
+                <SelectTrigger className="h-9 text-sm">
+                  <SelectValue placeholder="Select the day" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(revokeLeave ? revokableDays(revokeLeave) : []).map((d) => (
+                    <SelectItem key={d} value={d} className="text-sm">{formatDate(d)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Reason *</Label>
+              <Textarea
+                rows={3}
+                placeholder="e.g. Plans changed, I came to office and worked the full day"
+                value={revokeReason}
+                onChange={(e) => setRevokeReason(e.target.value)}
+                className="text-sm resize-none"
+              />
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setRevokeLeave(null)} className="rounded-xl">Cancel</Button>
+            <Button
+              onClick={submitRevoke}
+              disabled={revokeSubmitting || !revokeDate || !revokeReason.trim()}
+              className="rounded-xl bg-sky-600 text-white hover:bg-sky-700"
+            >
+              {revokeSubmitting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}
+              Send revoke request
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

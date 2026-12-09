@@ -21,7 +21,14 @@ import {
   Activity,
   TrendingUp,
   AlertTriangle,
-  Info
+  Info,
+  Check,
+  X,
+  PartyPopper,
+  Plane,
+  Sandwich,
+  Gift,
+  Inbox,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -60,11 +67,22 @@ interface AttendanceRecord {
   };
   loginTime: string;
   workHours: number;
-  status: 'present' | 'absent' | 'half_day' | 'week_off' | 'logged_in' | 'holiday';
+  status: 'present' | 'absent' | 'half_day' | 'week_off' | 'logged_in' | 'holiday' | 'leave' | 'late' | 'other';
   date: string;
+  leaveType?: 'CL' | 'EL' | 'CO';
+  dayType?: 'week_off' | 'holiday';
+  compOff?: boolean;
   kraResult: {
     // Common fields
-    source?: 'holiday' | 'leave';
+    source?: 'holiday' | 'leave' | 'week_off' | 'comp_off' | 'sandwich';
+    /** pending leave of a day decided by work */
+    leave?: { leaveId?: string; leaveType?: string; leaveStatus?: string };
+    revokedLeave?: { leaveId?: string; leaveType?: string };
+    /** sandwich leave policy */
+    before?: string;
+    after?: string;
+    original?: { status?: string; reason?: string; leaveType?: string };
+    levels?: any[];
     
     // Holiday specific fields
     holidayId?: string;
@@ -125,7 +143,46 @@ interface Employee {
   name: string;
   employeeId: number;
   email: string;
+  status?: string;
+  isBlocked?: boolean;
 }
+
+interface CalendarHoliday {
+  _id: string;
+  date: string;
+  name: string;
+  description?: string;
+}
+
+interface CalendarLeave {
+  _id: string;
+  leaveType: 'CL' | 'EL' | 'CO';
+  status: 'pending' | 'approved';
+  subject?: string;
+  leaveFrom: string;
+  leaveTo: string;
+  revocations?: { _id: string; date: string; status: string }[];
+}
+
+interface PendingRequest {
+  _id: string;
+  status: string;
+  requestedStatus: string;
+  requestReason: string;
+  createdAt: string;
+  requestedBy?: { _id: string; name: string; employeeId?: number; email?: string };
+  attendanceId?: { _id: string; date: string; status: string; reason?: string };
+}
+
+/** Employees whose attendance is kept (inactive / resigned are left out). */
+const isWorking = (e: Employee) => (!e.status || ['active', 'probation'].includes(e.status)) && !e.isBlocked;
+
+const dayKeyOf = (value: string | Date) => {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const LEAVE_NAMES: Record<string, string> = { CL: 'Casual Leave', EL: 'Earned Leave', CO: 'Comp Off' };
 
 interface AttendanceCalendarTabProps {
   employees: Employee[];
@@ -186,6 +243,8 @@ const getStatusColor = (status: string) => {
       return 'text-violet-600 bg-violet-50 border-violet-200';
     case 'logged_in':
       return 'text-purple-600 bg-purple-50 border-purple-200';
+    case 'leave':
+      return 'text-indigo-600 bg-indigo-50 border-indigo-200';
     default:
       return 'text-slate-600 bg-slate-50 border-slate-200';
   }
@@ -210,6 +269,8 @@ const getStatusLabel = (status: string) => {
       return 'Other';
     case 'logged_in':
       return 'Logged In';
+    case 'leave':
+      return 'Leave';
     default:
       return status;
   }
@@ -230,6 +291,8 @@ const getStatusIcon = (status: string) => {
       return CalendarIcon;
     case 'logged_in':
       return Activity;
+    case 'leave':
+      return Plane;
     default:
       return Info;
   }
@@ -252,6 +315,17 @@ export function AttendanceCalendarTab({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editRemark, setEditRemark] = useState('');
   const [editStatus, setEditStatus] = useState('');
+  // Holidays (with reason) and leaves of the month for the calendar
+  const [holidays, setHolidays] = useState<CalendarHoliday[]>([]);
+  const [monthLeaves, setMonthLeaves] = useState<CalendarLeave[]>([]);
+  // Attendance requests (employee asked for present): approve / reject with reason
+  const [requests, setRequests] = useState<PendingRequest[]>([]);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [rejecting, setRejecting] = useState<{ id: string; name: string } | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+
+  const workingEmployees = useMemo(() => employees.filter(isWorking), [employees]);
 
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
@@ -271,14 +345,15 @@ export function AttendanceCalendarTab({
         year: currentYear
       };
       const response = await getDataHandlerWithToken(
-        ApiConfig.getAttendance,
+        ApiConfig.attendanceCalendar,
         query,
         null,
         true
       );
-      
-      const data = Array.isArray(response) ? response : response?.data || [];
-      setAttendanceData(data);
+
+      setAttendanceData(Array.isArray(response?.records) ? response.records : []);
+      setHolidays(Array.isArray(response?.holidays) ? response.holidays : []);
+      setMonthLeaves(Array.isArray(response?.leaves) ? response.leaves : []);
     } catch (error) {
       console.error('Failed to fetch attendance:', error);
       toast({
@@ -296,6 +371,71 @@ export function AttendanceCalendarTab({
       fetchAttendance();
     }
   }, [selectedEmployee, currentMonth, currentYear]);
+
+  /* ---------------- attendance requests ---------------- */
+  const fetchRequests = async () => {
+    try {
+      const res = await getDataHandlerWithToken(ApiConfig.attendanceRequests, { status: 'pending' }, null, true);
+      setRequests(Array.isArray(res) ? res : res?.data || []);
+    } catch {
+      /* not allowed / offline: the list stays empty */
+    }
+  };
+
+  useEffect(() => {
+    fetchRequests();
+  }, []);
+
+  /** Approve = mark the requested status; reject needs a reason. */
+  const reviewRequest = async (requestId: string, action: 'approve' | 'reject', remark?: string) => {
+    if (action === 'reject' && !remark?.trim()) {
+      toast({ title: 'Reason required', description: 'Write why the request is rejected', variant: 'destructive' });
+      return;
+    }
+    try {
+      setReviewingId(requestId);
+      await patchTokenDataHandler(
+        ApiConfig.reviewAttendanceRequest(requestId),
+        { action, ...(remark?.trim() ? { remark: remark.trim() } : {}) },
+        true,
+      );
+      toast({
+        title: action === 'approve' ? 'Request approved' : 'Request rejected',
+        description: action === 'approve' ? 'Attendance updated' : 'The employee will see the reason',
+      });
+      setRejecting(null);
+      setRejectReason('');
+      setIsViewModalOpen(false);
+      await fetchRequests();
+      if (selectedEmployee) await fetchAttendance();
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error?.response?.data?.message || 'Failed to review the request',
+        variant: 'destructive',
+      });
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  /** Holiday / leave of a day (shown even when there is no attendance record yet). */
+  const holidayOn = (day: number) => {
+    const key = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return holidays.find((h) => dayKeyOf(h.date) === key) || null;
+  };
+  const leaveOn = (day: number) => {
+    const d = new Date(currentYear, currentMonth, day).getTime();
+    return (
+      monthLeaves.find((l) => {
+        const from = new Date(l.leaveFrom);
+        const to = new Date(l.leaveTo || l.leaveFrom);
+        from.setHours(0, 0, 0, 0);
+        to.setHours(0, 0, 0, 0);
+        return d >= from.getTime() && d <= to.getTime();
+      }) || null
+    );
+  };
 
   // Get attendance for a specific date
   const getAttendanceForDate = (day: number) => {
@@ -351,9 +491,11 @@ export function AttendanceCalendarTab({
       setEditStatus(record.status);
       setIsViewModalOpen(true);
     } else {
+      const h = holidayOn(day);
+      const l = leaveOn(day);
       toast({
-        title: 'No Record',
-        description: 'No attendance record found for this date',
+        title: h ? `Holiday: ${h.name}` : l ? `${LEAVE_NAMES[l.leaveType] || 'Leave'} (${l.status})` : 'No Record',
+        description: h ? h.description || 'Declared holiday' : l ? l.subject || 'Leave' : 'No attendance record found for this date',
       });
     }
   };
@@ -437,6 +579,8 @@ export function AttendanceCalendarTab({
               {week.map((day, dayIndex) => {
                 const record = day ? getAttendanceForDate(day) : null;
                 const hasRequest = record ? hasAttendanceRequest(record) : false;
+                const holiday = day ? holidayOn(day) : null;
+                const leave = day ? leaveOn(day) : null;
                 const isToday = day === new Date().getDate() && 
                                currentMonth === new Date().getMonth() && 
                                currentYear === new Date().getFullYear();
@@ -450,6 +594,8 @@ export function AttendanceCalendarTab({
                       "hover:bg-slate-50 hover:scale-[1.02]",
                       day === null && "hover:bg-transparent cursor-default",
                       record && getStatusColor(record.status).split(' ')[1],
+                      !record && holiday && 'bg-orange-50',
+                      !record && !holiday && leave && (leave.status === 'approved' ? 'bg-indigo-50' : 'bg-amber-50/60'),
                       isToday && "ring-2 ring-orange-500 ring-offset-1",
                       !record && day !== null && "hover:bg-slate-50"
                     )}
@@ -464,14 +610,56 @@ export function AttendanceCalendarTab({
                         </div>
                         {record && (
                           <div className="mt-1 space-y-0.5">
-                            <div className="text-[8px] font-medium text-slate-600 truncate">
+                            <div className="text-[9px] font-medium text-slate-600 truncate">
                               {getStatusLabel(record.status)}
+                              {record.status === 'leave' && record.leaveType ? ` · ${record.leaveType}` : ''}
                             </div>
+                            {record.compOff && (
+                              <div className="flex items-center gap-0.5 text-[8px] font-semibold text-emerald-700 truncate">
+                                <Gift className="h-2.5 w-2.5" /> Comp Off ({record.dayType === 'holiday' ? 'holiday' : 'week off'})
+                              </div>
+                            )}
+                            {record.kraResult?.source === 'sandwich' && (
+                              <div className="flex items-center gap-0.5 text-[8px] font-semibold text-rose-700 truncate">
+                                <Sandwich className="h-2.5 w-2.5" /> Sandwich
+                              </div>
+                            )}
+                            {record.kraResult?.leave?.leaveStatus === 'pending' && (
+                              <div className="text-[8px] font-semibold text-amber-700 truncate">
+                                {record.kraResult.leave.leaveType} leave pending
+                              </div>
+                            )}
+                            {record.kraResult?.revokedLeave && (
+                              <div className="text-[8px] font-semibold text-sky-700 truncate">Leave revoked</div>
+                            )}
+                            {record.status === 'holiday' && record.kraResult?.holidayName && (
+                              <div className="text-[8px] text-orange-700 truncate" title={record.reason}>
+                                {record.kraResult.holidayName}
+                              </div>
+                            )}
                             {hasRequest && (
                               <div className="absolute top-1 right-1">
                                 <AlertTriangle className="w-3 h-3 text-amber-500" />
                               </div>
                             )}
+                          </div>
+                        )}
+                        {!record && holiday && (
+                          <div className="mt-1 space-y-0.5" title={holiday.description || holiday.name}>
+                            <div className="flex items-center gap-0.5 text-[9px] font-semibold text-orange-700">
+                              <PartyPopper className="h-2.5 w-2.5" /> Holiday
+                            </div>
+                            <div className="text-[8px] text-orange-700 truncate">{holiday.name}</div>
+                          </div>
+                        )}
+                        {!record && !holiday && leave && (
+                          <div className="mt-1 space-y-0.5" title={leave.subject}>
+                            <div className={cn('text-[9px] font-semibold truncate', leave.status === 'approved' ? 'text-indigo-700' : 'text-amber-700')}>
+                              {leave.leaveType} leave
+                            </div>
+                            <div className={cn('text-[8px] truncate', leave.status === 'approved' ? 'text-indigo-600' : 'text-amber-600')}>
+                              {leave.status === 'approved' ? 'Approved' : 'Pending'}
+                            </div>
                           </div>
                         )}
                       </>
@@ -492,15 +680,17 @@ export function AttendanceCalendarTab({
     const present = attendanceData.filter(r => r.status === 'present').length;
     const absent = attendanceData.filter(r => r.status === 'absent').length;
     const halfDay = attendanceData.filter(r => r.status === 'half_day').length;
-    const weekOff = attendanceData.filter(r => r.status === 'week_off').length;
+    const leaveDays = attendanceData.filter(r => r.status === 'leave').length;
+    const compOff = attendanceData.filter(r => r.compOff).length;
     const pendingRequests = attendanceData.filter(r => r.attendanceRequest?.status === 'pending').length;
 
     return (
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
         <KpiCard icon={Activity} tone="teal" label="Total" value={total} />
-        <KpiCard icon={CheckCircle} tone="green" label="Present" value={present} />
+        <KpiCard icon={CheckCircle} tone="green" label="Present" value={present} sub={compOff ? `${compOff} comp off day(s)` : undefined} />
         <KpiCard icon={XCircle} tone="rose" label="Absent" value={absent} />
         <KpiCard icon={Clock} tone="amber" label="Half Day" value={halfDay} />
+        <KpiCard icon={Plane} tone="violet" label="Leave" value={leaveDays} />
         <KpiCard icon={AlertTriangle} tone="amber" label="Pending Requests" value={pendingRequests} />
       </div>
     );
@@ -513,7 +703,7 @@ export function AttendanceCalendarTab({
         <div className="flex items-center gap-3 flex-1">
           <div className="flex-1 min-w-[200px]">
             <SearchableDropdown
-              options={employees.map(emp => ({
+              options={workingEmployees.map(emp => ({
                 value: emp._id,
                 label: `${emp.name} (#${emp.employeeId})`
               }))}
@@ -589,6 +779,18 @@ export function AttendanceCalendarTab({
               <RefreshCw className={cn("w-4 h-4", loading && "animate-spin")} />
             </Button>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => { fetchRequests(); setRequestsOpen(true); }}
+            className="h-9 px-3 border-amber-200 text-amber-700 hover:bg-amber-50 rounded-xl"
+          >
+            <Inbox className="w-4 h-4 mr-1.5" />
+            Requests
+            {requests.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">{requests.length}</span>
+            )}
+          </Button>
         </div>
       </div>
 
@@ -611,7 +813,7 @@ export function AttendanceCalendarTab({
             <p className="mt-3 text-slate-500">Loading attendance data...</p>
           </div>
         </Card>
-      ) : attendanceData.length === 0 ? (
+      ) : attendanceData.length === 0 && !holidays.length && !monthLeaves.length ? (
         <Card className="bg-white border-0 shadow-sm">
           <div className="flex flex-col items-center justify-center py-20">
             <CalendarIcon className="w-12 h-12 text-slate-300" />
@@ -682,13 +884,58 @@ export function AttendanceCalendarTab({
                 <p className="text-xs text-amber-700 mt-1">
                   <span className="font-semibold">Reason:</span> {selectedRecord.attendanceRequest.requestReason}
                 </p>
+                {(selectedRecord.attendanceRequest as any).reviewRemark && selectedRecord.attendanceRequest.status !== 'pending' && (
+                  <p className="text-xs text-amber-700 mt-1">
+                    <span className="font-semibold">Review remark:</span> {(selectedRecord.attendanceRequest as any).reviewRemark}
+                  </p>
+                )}
+                {selectedRecord.attendanceRequest.status === 'pending' && (selectedRecord.attendanceRequest as any)._id && (
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      size="sm"
+                      disabled={reviewingId === (selectedRecord.attendanceRequest as any)._id}
+                      onClick={() => reviewRequest((selectedRecord.attendanceRequest as any)._id, 'approve')}
+                      className="h-8 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                    >
+                      <Check className="mr-1 h-3.5 w-3.5" /> Approve &amp; mark {getStatusLabel(selectedRecord.attendanceRequest.requestedStatus as any)}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setRejectReason('');
+                        setRejecting({ id: (selectedRecord.attendanceRequest as any)._id, name: selectedRecord.userId?.name || 'Employee' });
+                      }}
+                      className="h-8 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-50"
+                    >
+                      <X className="mr-1 h-3.5 w-3.5" /> Reject
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         )}
 
+        {selectedRecord.reason && (selectedRecord.kraResult?.source === 'sandwich' || selectedRecord.compOff || selectedRecord.kraResult?.leave || selectedRecord.kraResult?.revokedLeave || selectedRecord.status === 'leave') && (
+          <div className={cn(
+            'rounded-xl border p-4 text-sm',
+            selectedRecord.kraResult?.source === 'sandwich' ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : selectedRecord.compOff ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-indigo-200 bg-indigo-50 text-indigo-800',
+          )}>
+            <p className="flex items-center gap-1.5 font-semibold">
+              {selectedRecord.kraResult?.source === 'sandwich' ? <><Sandwich className="h-4 w-4" /> Sandwich leave policy</>
+                : selectedRecord.compOff ? <><Gift className="h-4 w-4" /> Comp off earned</>
+                : selectedRecord.status === 'leave' ? <><Plane className="h-4 w-4" /> {LEAVE_NAMES[selectedRecord.leaveType || ''] || 'Leave'}</>
+                : 'Note'}
+            </p>
+            <p className="mt-1 text-xs">{selectedRecord.reason}</p>
+          </div>
+        )}
+
         {/* KRA Result */}
-        {selectedRecord.kraResult && (
+        {selectedRecord.kraResult && selectedRecord.kraResult.source !== 'sandwich' && (
           <div>
             <p className="text-xs text-slate-500 uppercase font-semibold mb-3">
               {selectedRecord.kraResult.source === 'holiday' ? 'Holiday Details' : 
@@ -896,6 +1143,86 @@ export function AttendanceCalendarTab({
             >
               {isSubmitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
               Confirm Present
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Pending attendance requests */}
+      <Dialog open={requestsOpen} onOpenChange={setRequestsOpen}>
+        <DialogContent className="rounded-2xl max-w-3xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-xl text-slate-800 flex items-center gap-2">
+              <Inbox className="h-5 w-5 text-amber-500" /> Attendance requests
+            </DialogTitle>
+            <DialogDescription>Employees asking to change a day's attendance. Approve to mark it, or reject with a reason.</DialogDescription>
+          </DialogHeader>
+          {requests.length === 0 ? (
+            <p className="py-10 text-center text-sm text-slate-400">No pending requests</p>
+          ) : (
+            <div className="space-y-2">
+              {requests.map((r) => (
+                <div key={r._id} className="flex flex-col gap-2 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-800">
+                      {r.requestedBy?.name || 'Employee'}
+                      {r.requestedBy?.employeeId ? <span className="ml-1 text-xs font-normal text-slate-400">#{r.requestedBy.employeeId}</span> : null}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {r.attendanceId?.date ? formatDateDisplay(r.attendanceId.date) : '—'} ·{' '}
+                      {getStatusLabel((r.attendanceId?.status || 'absent') as any)} → <span className="font-semibold text-slate-700">{getStatusLabel(r.requestedStatus as any)}</span>
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">"{r.requestReason}"</p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      size="sm"
+                      disabled={reviewingId === r._id}
+                      onClick={() => reviewRequest(r._id, 'approve')}
+                      className="h-8 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                    >
+                      {reviewingId === r._id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Check className="mr-1 h-3.5 w-3.5" />}
+                      Approve
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => { setRejectReason(''); setRejecting({ id: r._id, name: r.requestedBy?.name || 'Employee' }); }}
+                      className="h-8 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-50"
+                    >
+                      <X className="mr-1 h-3.5 w-3.5" /> Reject
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Reject with reason */}
+      <Dialog open={!!rejecting} onOpenChange={(o) => !o && setRejecting(null)}>
+        <DialogContent className="rounded-2xl max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-xl text-slate-800">Reject request</DialogTitle>
+            <DialogDescription>{rejecting?.name} will see this reason.</DialogDescription>
+          </DialogHeader>
+          <Textarea
+            placeholder="Why is this request rejected?"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            className="rounded-xl border-slate-200"
+            rows={3}
+          />
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setRejecting(null)} className="rounded-xl border-slate-200">Cancel</Button>
+            <Button
+              disabled={!rejectReason.trim() || reviewingId === rejecting?.id}
+              onClick={() => rejecting && reviewRequest(rejecting.id, 'reject', rejectReason)}
+              className="rounded-xl bg-rose-600 text-white hover:bg-rose-700"
+            >
+              {reviewingId === rejecting?.id && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Reject
             </Button>
           </DialogFooter>
         </DialogContent>

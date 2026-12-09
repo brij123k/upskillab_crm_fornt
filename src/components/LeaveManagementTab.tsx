@@ -47,6 +47,7 @@ type LeavePolicy = {
   allowEarnedLeaveCarryForward: boolean;
   allowEarnedLeaveEncashment: boolean;
   maxCarryForwardEL: number;
+  leaveCancelCutoff?: string;
   isActive: boolean;
   createdAt?: string;
 };
@@ -70,6 +71,7 @@ type PolicyFormData = {
   allowEarnedLeaveCarryForward: boolean;
   allowEarnedLeaveEncashment: boolean;
   maxCarryForwardEL: number;
+  leaveCancelCutoff: string;
   isActive: boolean;
 };
 
@@ -100,6 +102,7 @@ export function LeaveManagementTab({
     allowEarnedLeaveCarryForward: true,
     allowEarnedLeaveEncashment: false,
     maxCarryForwardEL: 30,
+    leaveCancelCutoff: '',
     isActive: true,
   });
 
@@ -145,6 +148,7 @@ export function LeaveManagementTab({
         allowEarnedLeaveCarryForward: policyForm.allowEarnedLeaveCarryForward,
         allowEarnedLeaveEncashment: policyForm.allowEarnedLeaveEncashment,
         maxCarryForwardEL: Number(policyForm.maxCarryForwardEL),
+        leaveCancelCutoff: policyForm.leaveCancelCutoff || '',
         isActive: policyForm.isActive,
       };
       
@@ -163,6 +167,7 @@ export function LeaveManagementTab({
         allowEarnedLeaveCarryForward: policyForm.allowEarnedLeaveCarryForward,
         allowEarnedLeaveEncashment: policyForm.allowEarnedLeaveEncashment,
         maxCarryForwardEL: Number(policyForm.maxCarryForwardEL),
+        leaveCancelCutoff: policyForm.leaveCancelCutoff || '',
         isActive: policyForm.isActive,
       };
       
@@ -182,6 +187,7 @@ export function LeaveManagementTab({
       allowEarnedLeaveCarryForward: true,
       allowEarnedLeaveEncashment: false,
       maxCarryForwardEL: 30,
+      leaveCancelCutoff: '',
       isActive: true,
     });
     setEditingPolicy(null);
@@ -208,6 +214,7 @@ export function LeaveManagementTab({
         allowEarnedLeaveCarryForward: policy.allowEarnedLeaveCarryForward !== undefined ? policy.allowEarnedLeaveCarryForward : true,
         allowEarnedLeaveEncashment: policy.allowEarnedLeaveEncashment !== undefined ? policy.allowEarnedLeaveEncashment : false,
         maxCarryForwardEL: policy.maxCarryForwardEL || 30,
+        leaveCancelCutoff: policy.leaveCancelCutoff || '',
         isActive: policy.isActive !== undefined ? policy.isActive : true,
       });
     } else {
@@ -220,6 +227,7 @@ export function LeaveManagementTab({
         allowEarnedLeaveCarryForward: true,
         allowEarnedLeaveEncashment: false,
         maxCarryForwardEL: 30,
+        leaveCancelCutoff: '',
         isActive: true,
       });
     }
@@ -521,6 +529,12 @@ export function LeaveManagementTab({
                             <p className="text-[10px] text-slate-400">max days</p>
                           </div>
                         </div>
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          Leave cancel time:{' '}
+                          <span className="font-semibold text-slate-700">
+                            {policy.leaveCancelCutoff ? `${policy.leaveCancelCutoff} on the leave day` : 'before the leave day starts (00:00)'}
+                          </span>
+                        </p>
 
                         {/* Expanded Details */}
                         {isExpanded && (
@@ -859,6 +873,35 @@ export function LeaveManagementTab({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Leave cancel time */}
+            <div className="bg-slate-50/80 rounded-xl px-4 py-3 border border-slate-200 space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Leave Cancel Time</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="time"
+                  value={policyForm.leaveCancelCutoff}
+                  onChange={(e) => setPolicyForm((prev) => ({ ...prev, leaveCancelCutoff: e.target.value }))}
+                  className="h-9 w-36 rounded-lg border-slate-200"
+                />
+                {policyForm.leaveCancelCutoff && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setPolicyForm((prev) => ({ ...prev, leaveCancelCutoff: '' }))}
+                    className="h-8 text-xs"
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">
+                An employee can cancel an approved leave until this time on the leave's first day
+                {policyForm.leaveCancelCutoff ? '' : ' (empty = until the day starts, 00:00)'}. After it, they can only ask to
+                revoke a day they came to work.
+              </p>
             </div>
 
             {/* Status */}

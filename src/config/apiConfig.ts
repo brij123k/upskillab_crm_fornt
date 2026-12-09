@@ -272,6 +272,10 @@ addNewLevel: `${url}/level`,
   getMyLeaveById:(leaveId:string)=>`${url}/leaves/me/${leaveId}`,
   updateMyLeave:(leaveId:string)=>`${url}/leaves/me/${leaveId}`,
   cancelMyLeave:(leaveId:string)=>`${url}/leaves/me/${leaveId}/cancel`,
+  // Revoke Leave: a day of an approved leave the employee came to work
+  revokeMyLeave:(leaveId:string)=>`${url}/leaves/me/${leaveId}/revoke`,
+  leaveRevocations:`${url}/leaves/revocations`,
+  decideLeaveRevocation:(leaveId:string, revocationId:string)=>`${url}/leaves/${leaveId}/revocations/${revocationId}/decision`,
   getLeaveRequests:`${url}/leaves/requests`,
   getLeaveRequestById:(leaveId:string)=>`${url}/leaves/requests/${leaveId}`,
   decideLeave:(leaveId:string)=>`${url}/leaves/${leaveId}/decision`,
@@ -293,6 +297,10 @@ addNewLevel: `${url}/level`,
   myattendence:`${url}/attendance/me`,
   bulkStageChange: `${url}/leads/bulkStage/change`,
   attendenceRecheck:(id:string)=>`${url}/attendance/recheck/${id}`,
+  // attendance requests (admin / HR review) + calendar
+  attendanceRequests:`${url}/attendance/recheck`,
+  reviewAttendanceRequest:(requestId:string)=>`${url}/attendance/recheck/${requestId}/review`,
+  attendanceCalendar:`${url}/attendance/calendar`,
 
   // Dashboard
   revenueGraph:`${url}/order/report/monthly-revenue-graph`,
