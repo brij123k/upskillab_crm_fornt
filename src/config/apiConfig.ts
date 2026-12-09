@@ -102,12 +102,18 @@ addNewLevel: `${url}/level`,
   updateOrder:(orderId:string)=>`${url}/order/${orderId}`,
   toggleOrder:(orderId:string)=>`${url}/order/approve/${orderId}`,
   managerApproveOrder:(orderId:string)=>`${url}/order/manager-approve/${orderId}`,
+  // Upskillab LMS link of an approved order (admin)
+  orderLmsSend:(orderId:string)=>`${url}/order/${orderId}/lms`,
+  orderLmsSync:(orderId:string)=>`${url}/order/${orderId}/lms/sync`,
+  orderLmsStatus:(orderId:string)=>`${url}/order/${orderId}/lms/status`,
   // Existing order of a student (registration to complete / admission already made)
   orderLookupStudent:`${url}/order/lookup/student`,
   // Registration -> Admission (create permission)
   convertOrderToAdmission:(orderId:string)=>`${url}/order/${orderId}/admission`,
   // Team-wise order report vs monthly revenue target
   orderTargetReport:`${url}/order/report/target-achievement`,
+  // Orders behind a number of the order report
+  orderTargetReportOrders:`${url}/order/report/target-achievement/orders`,
   orderInvoice:(orderId:string)=>`${url}/order/${orderId}/invoice`,
   // order payments v2 (multiple sources + credits)
   getOrderFinancials:(orderId:string)=>`${url}/order/${orderId}/financials`,

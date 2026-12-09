@@ -202,6 +202,8 @@ interface OrderType {
     };
     approvedAt?: string;
     managerApproved?: boolean;
+    /** Upskillab LMS link (set when the admin creates the LMS user). */
+    lms?: OrderLmsInfo;
     managerApprovedBy?: { _id: string; name: string; email: string };
     managerApprovedAt?: string;
     invoiceNumber?: string;
@@ -344,6 +346,7 @@ import { hasModulePermission } from '@/utils/modulePermissions';
 import { hasPermission } from '@/utils/permissions';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/reports/ReportUI';
+import { ApproveOrderDialog, LmsBadge, OrderLmsInfo, OrderLmsPanel } from '@/components/orders/OrderLmsControls';
 export function OrderManagementPage() {
     // State declarations
     const [orders, setOrders] = useState<OrderType[]>([]);
@@ -356,6 +359,8 @@ export function OrderManagementPage() {
     const [loadingPools, setLoadingPools] = useState(false);
     const [selectedOrder, setSelectedOrder] = useState<OrderType | null>(null);
     const [viewModalOpen, setViewModalOpen] = useState(false);
+    // Order waiting in the final-approval dialog (asks about the Upskillab LMS user)
+    const [approveTarget, setApproveTarget] = useState<OrderType | null>(null);
     const [editModalOpen, setEditModalOpen] = useState(false);
     const [createModalOpen, setCreateModalOpen] = useState(false);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -940,6 +945,18 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         }
     };
 
+    // Reload the order list and the LMS details of the order open in the view modal
+    const refreshSelectedLms = async (orderId: string) => {
+        fetchOrders();
+        try {
+            const res: any = await getDataHandlerWithToken(ApiConfig.getOrderById(orderId), null, null, true);
+            const fresh = res?.data && !res?._id ? res.data : res;
+            setSelectedOrder((prev) => (prev && prev._id === orderId ? { ...prev, lms: fresh?.lms } : prev));
+        } catch {
+            /* the list refresh is enough */
+        }
+    };
+
     // Open the invoice PDF (auth header needed, so fetch as a blob)
     const handleDownloadInvoice = async (orderId: string) => {
         try {
@@ -958,7 +975,15 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     // Final (admin) approval – refused by the API when sources + credits do not equal the final fee.
     // On success the invoice PDF is emailed to the student and the counsellor.
     const handleApproveOrder = async (orderId: string, currentApprovalStatus: boolean) => {
-        if (!currentApprovalStatus && !window.confirm('Give final approval to this order?\n\nThe invoice will be emailed to the student and the counsellor.')) return;
+        if (!currentApprovalStatus) {
+            // Final approval goes through the dialog that also asks about the Upskillab LMS user.
+            const target = orders.find((o) => o._id === orderId) || (selectedOrder?._id === orderId ? selectedOrder : null);
+            if (target) {
+                setApproveTarget(target);
+                return;
+            }
+            if (!window.confirm('Give final approval to this order?\n\nThe invoice will be emailed to the student and the counsellor.')) return;
+        }
         try {
             setApprovingOrder(true);
             const endpoint = ApiConfig.toggleOrder(orderId);
@@ -1668,44 +1693,62 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
       <p className="text-sm text-slate-400">Adjust filters or create a new order</p>
     </div>
   ) : (
-    <div className="overflow-x-auto">
-      <Table>
+    <div className="w-full overflow-x-auto">
+      {/* Fixed minimum width: on small screens the table scrolls sideways instead of squeezing the text */}
+      <Table className="min-w-[1280px] [&_td]:px-3 [&_td]:align-middle">
         <TableHeader>
           <TableRow className="bg-slate-50 border-b border-slate-100">
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Order ID</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Student</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Course</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Amount</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Payment Mode</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Status</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Approval</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Order Date</TableHead>
-            <TableHead className="text-xs font-semibold text-slate-500 uppercase">Actions</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Order ID</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500 sticky left-0 z-10 bg-slate-50">Student</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Course</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Created By</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Payment Mode</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Status</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Approval</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Order Date</TableHead>
+            <TableHead className="h-10 whitespace-nowrap px-3 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {orders.map((order) => (
             <TableRow
               key={order._id}
-              className="border-b border-slate-50 hover:bg-slate-50/50 cursor-pointer transition-colors"
+              className="group border-b border-slate-50 hover:bg-slate-50/50 cursor-pointer transition-colors"
             >
-              <TableCell className="py-3">
+              <TableCell className="py-3 whitespace-nowrap">
                 <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">#{order._id.slice(-8)}</span>
               </TableCell>
-              <TableCell>
-                <div className="flex items-center gap-2.5">
-                  <Avatar name={order.studentName} className="w-8 h-8 text-[11px]" />
+              <TableCell className="sticky left-0 z-[1] bg-white group-hover:bg-slate-50">
+                <div className="flex w-[200px] items-center gap-2.5">
+                  <Avatar name={order.studentName} className="w-8 h-8 shrink-0 text-[11px]" />
                   <div className="min-w-0">
-                    <div className="font-semibold text-slate-900 text-sm truncate">{order.studentName}</div>
-                    <div className="text-[11px] text-slate-400">{order.mobile}</div>
+                    <div className="truncate whitespace-nowrap text-sm font-semibold text-slate-900" title={order.studentName}>{order.studentName}</div>
+                    <div className="whitespace-nowrap text-[11px] text-slate-400">{order.mobile}</div>
                   </div>
                 </div>
               </TableCell>
               <TableCell>
-                <div className="text-sm font-medium text-slate-800">{order.courseName}</div>
-                <div className="text-xs text-slate-400">{order.courseDuration} days</div>
+                <div className="w-[190px]">
+                  <div className="truncate whitespace-nowrap text-sm font-medium text-slate-800" title={order.courseName}>{order.courseName}</div>
+                  <div className="whitespace-nowrap text-xs text-slate-400">{order.courseDuration} days</div>
+                </div>
               </TableCell>
               <TableCell>
+                {(() => {
+                  const creator = (typeof order.counsellorId === 'object' && order.counsellorId?.name) || order.counsellorName || '';
+                  const creatorEmail = typeof order.counsellorId === 'object' ? order.counsellorId?.email : '';
+                  return creator ? (
+                    <div className="flex w-[160px] items-center gap-2" title={creatorEmail || creator}>
+                      <Avatar name={creator} className="w-7 h-7 shrink-0 text-[10px]" />
+                      <span className="truncate whitespace-nowrap text-sm font-medium text-slate-700">{creator}</span>
+                    </div>
+                  ) : (
+                    <span className="text-sm text-slate-400">—</span>
+                  );
+                })()}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
                 <div className="font-bold text-slate-900 text-sm tabular-nums">{formatCurrency(order.finalFee)}</div>
                 {order.discount > 0 && (
                   <div className="text-xs text-slate-400 line-through">{formatCurrency(order.totalFee)}</div>
@@ -1715,7 +1758,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 )}
               </TableCell>
               <TableCell>
-                <div className="flex flex-wrap gap-1 max-w-[180px]">
+                <div className="flex w-[170px] flex-wrap gap-1">
                   {getOrderModes(order).map(mode => (
                     <span
                       key={mode}
@@ -1726,12 +1769,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                   ))}
                 </div>
                 {!!order.paymentSummary?.pendingCreditCount && (
-                  <div className="mt-1 text-[11px] text-amber-600">
+                  <div className="mt-1 whitespace-nowrap text-[11px] text-amber-600">
                     {order.paymentSummary.pendingCreditCount} credit{order.paymentSummary.pendingCreditCount > 1 ? 's' : ''} · {formatCurrency(order.paymentSummary.pendingCreditAmount)} due
                   </div>
                 )}
               </TableCell>
-              <TableCell>
+              <TableCell className="whitespace-nowrap">
                 {getStatusBadge(order.status, order.Approved)}
               </TableCell>
               <TableCell>
@@ -1760,13 +1803,14 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       {step.label} {step.done ? 'approved' : 'pending'}
                     </span>
                   ))}
+                  {order.lms && <LmsBadge lms={order.lms} className="w-fit" />}
                 </div>
               </TableCell>
               <TableCell className="whitespace-nowrap text-sm text-slate-600">
                 {formatDate(order.orderDate)}
               </TableCell>
               <TableCell>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center justify-end gap-1 whitespace-nowrap [&>button]:shrink-0">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -2354,6 +2398,11 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
 </Dialog>
 
             {/* View Order Modal */}
+<ApproveOrderDialog
+  order={approveTarget}
+  onClose={() => setApproveTarget(null)}
+  onApproved={() => fetchOrders()}
+/>
 <Dialog open={viewModalOpen} onOpenChange={setViewModalOpen}>
   <DialogContent className="rounded-2xl max-w-4xl max-h-[80vh] overflow-y-auto 
     [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
@@ -2415,6 +2464,14 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             </div>
           )}
         </div>
+
+        {/* Upskillab LMS link: status, retry, amount sync */}
+        <OrderLmsPanel
+          order={selectedOrder}
+          approved={!!selectedOrder.Approved}
+          canManage={isAdminApprover}
+          onChanged={() => refreshSelectedLms(selectedOrder._id)}
+        />
 
         {/* Sections: Student, Course, Payment, Additional */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
