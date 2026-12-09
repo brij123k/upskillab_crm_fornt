@@ -66,14 +66,15 @@ export function KpiCard({ icon: Icon, label, value, sub, tone = 'orange', progre
   );
 }
 
-export function KpiGrid({ children, cols = 4 }: { children: ReactNode; cols?: 3 | 4 | 5 }) {
+export function KpiGrid({ children, cols = 4 }: { children: ReactNode; cols?: 3 | 4 | 5 | 6 }) {
   return (
     <div
       className={cn(
         'grid grid-cols-1 sm:grid-cols-2 gap-4',
         cols === 3 && 'lg:grid-cols-3',
         cols === 4 && 'xl:grid-cols-4',
-        cols === 5 && 'xl:grid-cols-5'
+        cols === 5 && 'xl:grid-cols-5',
+        cols === 6 && 'lg:grid-cols-3 2xl:grid-cols-6'
       )}
     >
       {children}

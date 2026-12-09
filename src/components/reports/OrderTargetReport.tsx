@@ -25,6 +25,7 @@ import { getDataHandlerWithToken } from '@/config/services';
 import ApiConfig from '@/config/apiConfig';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { OrderReportDrilldown, DrillMetric, DrillRequest } from './OrderReportDrilldown';
 import { ChartCard, Gauge, KpiCard, KpiGrid, PersonCell, TargetProgressList } from './ReportUI';
 import {
   defaultLevelForUser,
@@ -47,8 +48,8 @@ interface Metrics {
   lastMonthRealised: number;
   realised: number;
   unrealised: number;
+  regRevenue: number;
   achievementPct: number | null;
-  perDayNeeded: number;
 }
 
 interface Row extends Metrics {
@@ -77,6 +78,7 @@ interface ReportData {
   previousMonthLabel: string;
   today: string;
   totalDays: number;
+  /** days left in the month, today included (0 for a past month) */
   remainingDays: number;
   level: number;
   team: boolean;
@@ -122,17 +124,6 @@ const extractLevelNumber = (name: string): number => {
   return match ? parseInt(match[0], 10) : 1;
 };
 
-/** dd-MMM-yyyy, like the sheet header. */
-const sheetDate = (key: string) => {
-  const d = new Date(`${key}T00:00:00`);
-  return Number.isNaN(d.getTime())
-    ? key
-    : `${d.getDate()}-${d.toLocaleString('en-US', { month: 'short' })}-${d.getFullYear()}`;
-};
-
-const perDay = (target: number, realised: number, days: number) =>
-  days > 0 && target > 0 ? Math.round(Math.max(0, target - realised) / days) : 0;
-
 const achievementTone = (value: number | null) =>
   value === null
     ? 'bg-slate-50 text-slate-400 ring-slate-200'
@@ -142,7 +133,7 @@ const achievementTone = (value: number | null) =>
         ? 'bg-amber-50 text-amber-700 ring-amber-200'
         : 'bg-rose-50 text-rose-700 ring-rose-200';
 
-function sumRows(rows: Row[], days: number): Totals {
+function sumRows(rows: Row[]): Totals {
   const sum = (k: keyof Row) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
   const target = sum('target');
   const realised = sum('realised');
@@ -155,10 +146,21 @@ function sumRows(rows: Row[], days: number): Totals {
     lastMonthRealised: sum('lastMonthRealised'),
     realised,
     unrealised: sum('unrealised'),
+    regRevenue: sum('regRevenue'),
     achievementPct: target > 0 ? Math.round((realised / target) * 10000) / 100 : null,
-    perDayNeeded: rows.reduce((s, r) => s + perDay(r.target, r.realised, days), 0),
   };
 }
+
+/** Numbers that open the orders behind them. */
+const CLICKABLE = new Set<string>([
+  'registrations',
+  'admissions',
+  'booked',
+  'realised',
+  'unrealised',
+  'lastMonthRealised',
+  'achievementPct',
+]);
 
 /* -------------------------------------------------------------------------- */
 
@@ -173,8 +175,8 @@ export function OrderTargetReport() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<ReportData | null>(null);
-  // Remaining days is editable (holidays / Sundays), like the sheet.
-  const [remainingDays, setRemainingDays] = useState<number>(0);
+  // Number clicked in the table (opens the orders / achievement breakdown)
+  const [drill, setDrill] = useState<DrillRequest | null>(null);
 
   // Team members of an expanded row (same columns), keyed by the row's user.
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -213,7 +215,6 @@ export function OrderTargetReport() {
         true,
       );
       setData(res);
-      setRemainingDays(res?.remainingDays ?? 0);
     } catch (error: any) {
       toast({
         title: 'Error',
@@ -279,12 +280,10 @@ export function OrderTargetReport() {
         )
       : scoped
     )
-      .map((r) => ({ ...r, perDayNeeded: perDay(r.target, r.realised, remainingDays) }))
       .sort((a, b) => b.realised - a.realised || b.booked - a.booked || a.name.localeCompare(b.name));
-  }, [data, search, remainingDays, filterRows]);
+  }, [data, search, filterRows]);
 
-  const grand = useMemo(() => sumRows(rows, remainingDays), [rows, remainingDays]);
-  const dateLabel = data ? sheetDate(data.today) : '';
+  const grand = useMemo(() => sumRows(rows), [rows]);
   const levelName =
     levels.find((l) => String(extractLevelNumber(l.name)) === selectedLevel)?.name || `Level ${selectedLevel}`;
   const isTeamMode = !!data?.team;
@@ -300,7 +299,6 @@ export function OrderTargetReport() {
     { key: 'realised', label: 'Realised Revenue' },
     { key: 'unrealised', label: 'Unrealised Revenue' },
     { key: 'achievementPct', label: 'Achievement %' },
-    { key: 'perDayNeeded', label: 'Per Day Needed' },
   ]);
   const metricColumns = columnsUi.visibleColumns.filter((c) => !c.locked) as { key: MetricKey; label: string }[];
 
@@ -313,14 +311,8 @@ export function OrderTargetReport() {
           In Last Month
         </span>
       );
-    if (key === 'perDayNeeded')
-      return (
-        <span title="Revenue still needed per remaining day to reach the target">
-          {dateLabel}
-          <br />
-          <span className="normal-case tracking-normal text-slate-400">per day needed</span>
-        </span>
-      );
+    if (key === 'realised')
+      return <span title="Everything realised this month: this month's admissions + registration amounts + money collected on last month's admissions">{label}</span>;
     if (key === 'target')
       return (
         <span>
@@ -332,7 +324,7 @@ export function OrderTargetReport() {
     return label;
   };
 
-  const metricCell = (key: MetricKey, m: Metrics) => {
+  const metricValue = (key: MetricKey, m: Metrics) => {
     switch (key) {
       case 'registrations':
       case 'admissions':
@@ -358,10 +350,41 @@ export function OrderTargetReport() {
     }
   };
 
+  const openDrill = (metric: DrillMetric, title: string, userId?: string, parentId?: string) => {
+    if (!data) return;
+    setDrill({
+      metric,
+      title,
+      userId,
+      parentId,
+      month: data.month,
+      level: Number(selectedLevel) || 1,
+      team: isTeamMode,
+    });
+  };
+
+  /** A number that opens the orders behind it (zero counts stay plain). */
+  const metricCell = (key: MetricKey, m: Metrics, open: () => void) => {
+    const content = metricValue(key, m);
+    const value = Number(m[key]) || 0;
+    if (!CLICKABLE.has(key) || (!value && key !== 'achievementPct') || (key === 'achievementPct' && m.achievementPct === null && !m.realised)) {
+      return content;
+    }
+    return (
+      <button
+        type="button"
+        onClick={open}
+        title={key === 'achievementPct' ? 'See how the achievement adds up' : 'See the orders'}
+        className="rounded-md underline decoration-dotted decoration-slate-300 underline-offset-4 transition hover:bg-orange-50 hover:decoration-orange-400"
+      >
+        {content}
+      </button>
+    );
+  };
+
   /* ---------------- rows (with expandable team) ---------------- */
-  const renderRows = (list: Row[], depth: number): JSX.Element[] =>
-    list.flatMap((raw) => {
-      const r = { ...raw, perDayNeeded: perDay(raw.target, raw.realised, remainingDays) };
+  const renderRows = (list: Row[], depth: number, parentId?: string): JSX.Element[] =>
+    list.flatMap((r) => {
       const canExpand = isTeamMode && r.teamSize > 0;
       const open = expanded.has(r.userId);
       const busy = loadingTeam.has(r.userId);
@@ -399,14 +422,14 @@ export function OrderTargetReport() {
           </TableCell>
           {metricColumns.map((c) => (
             <TableCell key={c.key} className={RT.td}>
-              {metricCell(c.key, r)}
+              {metricCell(c.key, r, () => openDrill(c.key as DrillMetric, isTeamMode ? `${r.name} (team)` : r.name, r.userId, parentId))}
             </TableCell>
           ))}
         </TableRow>,
       ];
       if (open) {
         const kids = teamRows[r.userId] || [];
-        if (kids.length) out.push(...renderRows(kids, depth + 1));
+        if (kids.length) out.push(...renderRows(kids, depth + 1, r.userId));
         else
           out.push(
             <TableRow key={`${depth}-${r.userId}-empty`}>
@@ -424,11 +447,11 @@ export function OrderTargetReport() {
       <TableCell className={cn(RT.tdLeft, RT.tdSticky, strong ? 'bg-slate-100' : 'bg-slate-50', 'font-bold')}>{label}</TableCell>
       {metricColumns.map((c) => (
         <TableCell key={c.key} className={RT.tdTotal}>
-          {c.key === 'registrations' || c.key === 'admissions'
-            ? totals[c.key]
-            : c.key === 'achievementPct'
-              ? pct(totals.achievementPct)
-              : fmt(Number(totals[c.key]) || 0)}
+          {metricCell(
+            c.key,
+            totals,
+            () => openDrill(c.key as DrillMetric, `All · ${levelName}`),
+          )}
         </TableCell>
       ))}
     </TableRow>
@@ -446,11 +469,7 @@ export function OrderTargetReport() {
       'Role',
       ...(isTeamMode ? ['People combined'] : []),
       ...metricColumns.map((c) =>
-        c.key === 'lastMonthRealised'
-          ? `Till Date Realised In Last Month (${data?.previousMonthLabel || ''} orders)`
-          : c.key === 'perDayNeeded'
-            ? `Per day needed (${dateLabel})`
-            : c.label,
+        c.key === 'lastMonthRealised' ? `Till Date Realised In Last Month (${data?.previousMonthLabel || ''} orders)` : c.label,
       ),
     ];
     const metricValues = (m: Metrics) =>
@@ -565,20 +584,6 @@ export function OrderTargetReport() {
             </Select>
           </div>
 
-          {/* Remaining days (editable, like the sheet) */}
-          <div className="flex items-center gap-2" title="Working days left this month – used for the per day needed column">
-            <CalendarClock className="h-4 w-4 text-slate-400" />
-            <span className="text-xs font-medium text-slate-500">Remaining days</span>
-            <Input
-              type="number"
-              min={0}
-              max={31}
-              value={remainingDays}
-              onChange={(e) => setRemainingDays(Math.max(0, Math.min(31, Number(e.target.value) || 0)))}
-              className="h-9 w-20 rounded-xl border-slate-200 bg-slate-50 text-sm"
-            />
-          </div>
-
           <div className="hidden h-7 w-px bg-slate-200 sm:block" />
 
           {/* Search */}
@@ -623,10 +628,6 @@ export function OrderTargetReport() {
           <span>
             Month: <span className="font-medium text-slate-700">{data.monthLabel}</span>
           </span>
-          <span className="h-1 w-1 rounded-full bg-slate-300" />
-          <span>
-            Remaining days: <span className="font-medium text-slate-700">{remainingDays}</span> of {data.totalDays}
-          </span>
           {search && (
             <>
               <span className="h-1 w-1 rounded-full bg-slate-300" />
@@ -654,14 +655,26 @@ export function OrderTargetReport() {
         </div>
       ) : (
         <div className="space-y-5">
-          <KpiGrid cols={5}>
+          <KpiGrid cols={6}>
+            <KpiCard
+              icon={CalendarClock}
+              tone="amber"
+              label="Days Remaining"
+              value={data?.remainingDays ?? 0}
+              sub={
+                data?.remainingDays
+                  ? `of ${data.totalDays} days · ${data.monthLabel}`
+                  : `${data?.monthLabel || ''} is over`
+              }
+              progress={data?.totalDays ? ((data.totalDays - (data.remainingDays ?? 0)) / data.totalDays) * 100 : undefined}
+            />
             <KpiCard icon={UserPlus} tone="violet" label="Registrations" value={grand.registrations} sub={`${grand.people} employees`} />
             <KpiCard icon={GraduationCap} tone="blue" label="Admissions" value={grand.admissions} sub={`Booked ₹ ${fmt(grand.booked)}`} />
             <KpiCard icon={Target} tone="orange" label="Monthly Target" value={`₹ ${fmt(grand.target)}`} />
             <KpiCard
               icon={IndianRupee}
               tone="green"
-              label="Realised"
+              label="Realised Revenue"
               value={`₹ ${fmt(grand.realised)}`}
               sub={grand.target > grand.realised ? `₹ ${fmt(grand.target - grand.realised)} to go` : grand.target ? 'Target met' : undefined}
             />
@@ -675,7 +688,7 @@ export function OrderTargetReport() {
           </KpiGrid>
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-            <ChartCard title="Overall Achievement" subtitle={`Realised vs target · ${data?.monthLabel || ''}`}>
+            <ChartCard title="Overall Achievement" subtitle={`Realised revenue vs target · ${data?.monthLabel || ''}`}>
               <div className="py-2">
                 <Gauge
                   value={Math.min(100, grand.achievementPct || 0)}
@@ -684,7 +697,7 @@ export function OrderTargetReport() {
                 />
               </div>
             </ChartCard>
-            <ChartCard title="Target vs Realised" subtitle="Employees with the largest targets" className="xl:col-span-2">
+            <ChartCard title="Target vs Revenue" subtitle="Employees with the largest targets" className="xl:col-span-2">
               <TargetProgressList
                 data={rows.map((r) => ({ name: r.name, target: Number(r.target || 0), achieved: Number(r.realised || 0) }))}
                 formatValue={(v) => `₹${fmt(v)}`}
@@ -716,13 +729,20 @@ export function OrderTargetReport() {
             </Table>
           </div>
           <p className="text-xs text-slate-500">
-            Registration = registrations taken this month (direct admissions count too). Booked / Realised / Unrealised are for admissions
-            done this month; realised uses received money (loans when disbursed). “Till Date Realised In Last Month” is money collected
-            this month on {data?.previousMonthLabel} admissions. The date column is (target − realised) ÷ remaining days.
+            Registration and Adm Done come from the Leads section: leads the employee moved to “Registration Done” / “Admission
+            Done” this month (a lead that reached Admission Done counts only as an admission). Revenue comes from approved orders,
+            whatever their payment status. Booked = full fee of this month's approved registrations and admissions (an order is
+            booked once). Unrealised = fee − received on those orders. Realised = everything realised this month: whatever was
+            received on this month's registrations (even only the registration amount) + money received from the 1st on this
+            month's admissions (nothing counted twice) + money collected on {data?.previousMonthLabel} admissions (also shown alone
+            as “Till Date Realised In Last Month”). Achievement % =
+            realised ÷ target. Click a count to see its leads, or an amount to see its orders.
             {isTeamMode && ' With Team on, a row adds up the person and everyone under them, targets included.'}
           </p>
         </div>
       )}
+
+      <OrderReportDrilldown request={drill} onClose={() => setDrill(null)} />
     </div>
   );
 }
