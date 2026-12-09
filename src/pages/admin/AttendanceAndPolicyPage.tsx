@@ -2,18 +2,22 @@
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Calendar, Users, RefreshCw, Loader2, CalendarDays } from 'lucide-react';
+import { Calendar, Users, RefreshCw, Loader2, CalendarDays, ClipboardCheck } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
-import { getDataHandlerWithToken, postDataHandlerWithToken, patchTokenDataHandler } from '@/config/services';
+import { getDataHandlerWithToken, postDataHandlerWithToken, patchTokenDataHandler, deleteTokenDataHandler } from '@/config/services';
 import ApiConfig from '@/config/apiConfig';
 import { cn } from '@/lib/utils';
 import { AttendanceCalendarTab } from '@/components/AttendanceCalendarTab';
 import { LeaveManagementTab } from '@/components/LeaveManagementTab';
 import { HolidayCalendarTab } from '@/components/HolidayCalendarTab';
 import { Card } from '@/components/ui/card';
+import { KRATab, KraConfig } from '@/components/KRATab';
 
 export function AttendanceAndPolicyPage() {
-  const [activeTab, setActiveTab] = useState<'attendance' | 'leaves' | 'holidays'>('attendance');
+  const [activeTab, setActiveTab] = useState<'attendance' | 'leaves' | 'holidays' | 'kra'>('attendance');
+  // KRA (attendance levels per role) – moved here from User Management
+  const [kras, setKras] = useState<KraConfig[]>([]);
+  const [loadingKras, setLoadingKras] = useState(false);
   const [employees, setEmployees] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [leaves, setLeaves] = useState<any[]>([]);
@@ -55,6 +59,41 @@ export function AttendanceAndPolicyPage() {
   useEffect(() => {
     fetchAllData();
   }, []);
+
+  /* ---------------- KRA ---------------- */
+  const fetchKras = async () => {
+    try {
+      setLoadingKras(true);
+      const response = await getDataHandlerWithToken(ApiConfig.getKRA, null, null, true);
+      if (response) setKras(response);
+    } catch {
+      toast({ title: 'Error', description: 'Failed to fetch KRA settings', variant: 'destructive' });
+    } finally {
+      setLoadingKras(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'kra') fetchKras();
+  }, [activeTab]);
+
+  const kraCall = async (run: () => Promise<any>, ok: string, fail: string) => {
+    try {
+      const response = await run();
+      toast({ title: 'Success', description: response?.message || ok });
+      fetchKras();
+      return response;
+    } catch (error: any) {
+      toast({ title: 'Error', description: error?.response?.data?.message || error?.message || fail, variant: 'destructive' });
+      throw error;
+    }
+  };
+  const handleAddKra = (kraData: any) =>
+    kraCall(() => postDataHandlerWithToken(ApiConfig.upsertKRA, kraData, true), 'KRA created successfully', 'Failed to create KRA');
+  const handleUpdateKra = (kraId: string, kraData: any) =>
+    kraCall(() => patchTokenDataHandler(ApiConfig.updateKRA(kraId), kraData, true), 'KRA updated successfully', 'Failed to update KRA');
+  const handleDeleteKra = (kraId: string) =>
+    kraCall(() => deleteTokenDataHandler(ApiConfig.deleteKRA(kraId), true), 'KRA deleted successfully', 'Failed to delete KRA');
 
   const handleAddLeavePolicy = async (policyData: any) => {
     try {
@@ -108,7 +147,7 @@ export function AttendanceAndPolicyPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold text-slate-800 tracking-tight">Attendance & Policy</h1>
-            <p className="text-slate-500 mt-1">Manage attendance tracking, leave policies, and holiday schedules</p>
+            <p className="text-slate-500 mt-1">Manage attendance tracking, leave policies, holiday schedules and KRA</p>
           </div>
           <Button
             variant="outline"
@@ -150,6 +189,13 @@ export function AttendanceAndPolicyPage() {
               <CalendarDays className="w-4 h-4" />
               Holiday Calendar
             </TabsTrigger>
+            <TabsTrigger 
+              value="kra" 
+              className="text-xs font-medium data-[state=active]:bg-white data-[state=active]:shadow-sm data-[state=active]:text-slate-800 rounded-lg px-4 gap-2 whitespace-nowrap"
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              KRA
+            </TabsTrigger>
           </TabsList>
         </Tabs>
 
@@ -182,6 +228,19 @@ export function AttendanceAndPolicyPage() {
                 fetching={fetching}
                 onAddPolicy={handleAddLeavePolicy}
                 onUpdatePolicy={handleUpdateLeavePolicy}
+              />
+            )}
+
+            {activeTab === 'kra' && (
+              <KRATab
+                kras={kras}
+                roles={roles}
+                loading={loadingKras}
+                fetchingData={fetching}
+                onRefresh={fetchKras}
+                onAddKra={handleAddKra}
+                onUpdateKra={handleUpdateKra}
+                onDeleteKra={handleDeleteKra}
               />
             )}
 
