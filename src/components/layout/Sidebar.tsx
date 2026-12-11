@@ -46,7 +46,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { CallFeedbackModal } from '../CallFeedbackModal';
 import { EnrolledCallFeedbackModal } from '../enrolled/EnrolledCallFeedbackModal';
 import { ReturnCallModal } from '../ReturnCallModal';
-import { postDataHandlerWithToken } from '@/config/services';
+import { getDataHandlerWithToken, postDataHandlerWithToken } from '@/config/services';
 import { useEffect, useState } from 'react';
 import ApiConfig from '@/config/apiConfig';
 import { useSidebar } from './SidebarContext';
@@ -89,6 +89,7 @@ const adminNavItems: NavItem[] = [
   { icon: Briefcase, label: 'HR', path: '/admin/hr', module: 'hr_group', children: hrChildren('admin') },
   { icon: Target, label: 'Targets', path: '/admin/targets', module: 'targets' },
   { icon: CalendarDays, label: 'Attendance & Policy', path: '/admin/attendance-policy', module: 'attendance' },
+  { icon: ClipboardList, label: 'Leave Requests', path: '/admin/leave-requests', module: 'leave_requests' },
 ];
 
 const bdNavItems: NavItem[] = [
@@ -149,6 +150,20 @@ export function Sidebar({ panel }: SidebarProps) {
     setIsunknownCallModalOpen(true);
   };
 
+  // Leave Requests link: shown to anyone with employees under them (they can see
+  // their team's leaves) or with the leave:approve permission.
+  const [leaveAccess, setLeaveAccess] = useState<boolean>(() => sessionStorage.getItem('leaveRequestsAccess') === '1');
+  useEffect(() => {
+    if (panel !== 'bd') return;
+    getDataHandlerWithToken(ApiConfig.leaveRequestsAccess, null, null, true)
+      .then((res: any) => {
+        const ok = !!(res?.canView ?? res?.data?.canView);
+        sessionStorage.setItem('leaveRequestsAccess', ok ? '1' : '0');
+        setLeaveAccess(ok);
+      })
+      .catch(() => undefined);
+  }, [panel]);
+
   useEffect(() => {
     const socket = connectCallSocket({
       onCallCompleted: handleCallCompleted,
@@ -197,12 +212,13 @@ export function Sidebar({ panel }: SidebarProps) {
     if (panel === 'bd') {
       if (module === 'my_announcements') return true;
       if (module === 'my_leaves') return true;
-      if (module === 'leave_requests') return hasPermission(permissions, 'leave', 'approve');
+      if (module === 'leave_requests') return leaveAccess || hasPermission(permissions, 'leave', 'approve');
       if (module === 'bd_dashboard') return true;
       if (module === 'bd_settings') return true;
       if (module === 'payments') return hasPermission(permissions, 'orders', 'read_payment_history');
       if (module === 'loans') return hasPermission(permissions, 'orders', 'read_loans');
       if (module === 'pending_credits') return hasPermission(permissions, 'orders', 'read_pending_credits');
+      if (module === 'subscriptions') return hasPermission(permissions, 'orders', 'create') || hasPermission(permissions, 'orders', 'read_all');
       if (module === 'self' || module === 'hr_group') return true;
       if (module === 'payroll') return hasModulePermission(permissions, 'payroll') || hasPermission(permissions, 'user', 'onboarding');
       if (module === 'payroll_run') return ['read', 'run_payroll', 'approve_payroll', 'manage_payments'].some((a) => hasPermission(permissions, 'payroll', a));

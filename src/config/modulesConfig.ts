@@ -122,6 +122,8 @@ export const modulesConfig: Record<string, ModuleConfig> = {
       { id: 'record_payment', label: 'Record Payment (mark credit paid / add received amount)' },
       { id: 'revert_payment', label: 'Revert Payment (revert credit / reduce disbursement / refund)' },
       { id: 'read_pending_credits', label: 'View Pending Credits Report' },
+      { id: 'read_all', label: 'All Orders Access (Subscriptions page: every order’s subscriptions & payments)' },
+      { id: 'update_approved', label: 'Edit Approved Orders (student details only; payments stay locked)' },
     ]
   },
   loan_partner: {
@@ -148,7 +150,7 @@ export const modulesConfig: Record<string, ModuleConfig> = {
     id: 'leave',
     label: 'Leave Management',
     actions: [
-      { id: 'approve', label: 'Approve / Reject Leave' },
+      { id: 'approve', label: 'Approve / Reject leaves of employees under them (seniors see team leaves without it)' },
     ]
   },
   payroll: {

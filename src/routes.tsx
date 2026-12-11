@@ -40,6 +40,7 @@ import { OrderManagementPage } from "./pages/bd/OrderManagementPage";
 import { PaymentHistoryPage } from "./pages/bd/PaymentHistoryPage";
 import { LoanManagementPage } from "./pages/bd/LoanManagementPage";
 import { PendingCreditsPage } from "./pages/orders/PendingCreditsPage";
+import { SubscriptionsPage } from "./pages/orders/SubscriptionsPage";
 import { EnrolledLeadsPage } from "./pages/enrolled/EnrolledLeadsPage";
 import { ReportsPage } from '@/pages/reports/ReportsPage';
 import { CashfreeSubscriptionAuthPage } from "./pages/CashfreeSubscriptionAuthPage";
@@ -115,7 +116,7 @@ const AppRoutes = () => {
           <Route path="orders" element={<AdminOrderManagementPage />} />
           <Route path="pending-credits" element={<PendingCreditsPage panel="admin" />} />
           <Route path="payments" element={<AdminPaymentHistoryPage />} />
-          <Route path="subscriptions" element={<PlaceholderPage title="Subscriptions" />} />
+          <Route path="subscriptions" element={<SubscriptionsPage panel="admin" />} />
           <Route path="finance" element={<PlaceholderPage title="Finance" />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="payroll" element={<PayrollPage />} />
@@ -138,6 +139,8 @@ const AppRoutes = () => {
           <Route path="attendance/:userId" element={<AttendancePage />} />
           <Route path="targets" element={<TargetsPage />} />
           <Route path="attendance-policy" element={<AttendanceAndPolicyPage />} />
+          <Route path="leave-requests" element={<LeaveRequestsPage />} />
+          <Route path="leave-requests/:leaveId" element={<LeaveRequestsPage />} />
         </Route>
 
         {/* HR Panel */}
@@ -170,7 +173,7 @@ const AppRoutes = () => {
           <Route path="pending-credits" element={<PendingCreditsPage panel="bd" />} />
           <Route path="payments" element={<PaymentHistoryPage />} />
           <Route path="loan-management" element={<LoanManagementPage />} />
-          <Route path="subscriptions" element={<PlaceholderPage title="BD Subscriptions" />} />
+          <Route path="subscriptions" element={<SubscriptionsPage panel="bd" />} />
           <Route path="tasks" element={<TaskManagementPagebd />} />
           <Route path="my-tasks" element={<MyTasksPage />} />
           <Route path="my-tasks/:taskId" element={<MyTasksPage />} />

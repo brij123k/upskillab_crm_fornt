@@ -141,6 +141,18 @@ export function ApproveOrderDialog({
           variant: lms.ok ? undefined : 'destructive',
         });
       }
+      const rzp = res?.razorpayResult ?? res?.data?.razorpayResult;
+      const created = (rzp?.results || []).filter((r: any) => r.status === 'created');
+      const failed = (rzp?.results || []).filter((r: any) => r.status === 'failed');
+      if (created.length || failed.length || (rzp && rzp.ok === false && rzp.message)) {
+        toast({
+          title: failed.length || rzp?.ok === false ? 'Razorpay subscription not created' : 'Razorpay autopay created',
+          description: failed.length || rzp?.ok === false
+            ? `${failed.map((r: any) => r.message).join('; ') || rzp?.message}. Retry from the order's subscription button.`
+            : 'The mandate link was sent to the student by Razorpay. It is also on the order subscription button.',
+          variant: failed.length || rzp?.ok === false ? 'destructive' : undefined,
+        });
+      }
       onApproved();
       onClose();
     } catch (error: any) {

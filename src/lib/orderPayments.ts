@@ -79,6 +79,8 @@ export interface SubscriptionEntry {
   cashfreeSubscriptionId?: string;
   gatewaySubscriptionId?: string;
   gateway?: string;
+  /** Razorpay mandate link for the student. */
+  authLink?: string;
   installmentAmount: number;
   numberOfInstallments: number;
   firstInstallmentDate?: string;

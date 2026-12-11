@@ -56,6 +56,8 @@ type LeaveRecord = {
   createdBy: UserRef;
   reportToUserId: UserRef;
   reportToUserIds?: UserRef[];
+  /** From the server: can this viewer approve / reject (admin, or senior with leave:approve). */
+  canDecide?: boolean;
   subject: string;
   leaveType: 'CL' | 'EL' | 'CO';
   leaveFrom: string;
@@ -306,9 +308,9 @@ export function LeaveRequestsPage() {
         payload.reason = decisionReason;
       }
 
-      await patchTokenDataHandler(ApiConfig.decideLeave(selectedLeave._id), payload, true);
-      
-      toast.success(`Leave ${decisionStatus} successfully`);
+      const res: any = await patchTokenDataHandler(ApiConfig.decideLeave(selectedLeave._id), payload, true);
+
+      toast.success(res?.message || `Leave ${decisionStatus} successfully`);
       setDecisionOpen(false);
       setSelectedLeave(null);
       await fetchRequests();
@@ -320,8 +322,10 @@ export function LeaveRequestsPage() {
     }
   };
 
+  // Admins decide any leave; seniors only with the leave:approve permission.
+  // A decided leave stays here and its decision can still be changed.
   const canAction = (leave: LeaveRecord) => {
-    return leave.status === 'pending' && getId(leave.userId) !== currentUserId;
+    return leave.status !== 'cancelled' && getId(leave.userId) !== currentUserId && leave.canDecide === true;
   };
 
   const handlePageChange = (newPage: number) => {
@@ -567,7 +571,7 @@ export function LeaveRequestsPage() {
               <p className="mt-1 text-xs text-muted-foreground">
                 {filters.status || filters.leaveType || filters.fromDate || filters.toDate
                   ? 'Try adjusting your filters'
-                  : 'Leave requests from your team will appear here'}
+                  : 'Leave requests of everyone under you will appear here'}
               </p>
             </div>
           ) : (
@@ -669,8 +673,9 @@ export function LeaveRequestsPage() {
                       )}
 
                       {/* Action Buttons */}
-                      {isPending && canAction(leave) && (
-                        <div className="flex gap-2 pt-2 border-t border-amber-200">
+                      {canAction(leave) && (
+                        <div className={cn("flex gap-2 pt-2 border-t", isPending ? "border-amber-200" : "border-slate-200")}>
+                          {leave.status !== 'approved' && (
                           <Button
                             size="sm"
                             onClick={(e) => {
@@ -680,8 +685,10 @@ export function LeaveRequestsPage() {
                             className="flex-1 bg-emerald-600 hover:bg-emerald-700 gap-2 text-xs h-8"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
-                            Approve
+                            {isPending ? 'Approve' : 'Change to Approved'}
                           </Button>
+                          )}
+                          {leave.status !== 'rejected' && (
                           <Button
                             size="sm"
                             variant="destructive"
@@ -692,12 +699,13 @@ export function LeaveRequestsPage() {
                             className="flex-1 gap-2 text-xs h-8"
                           >
                             <XCircle className="h-3.5 w-3.5" />
-                            Reject
+                            {isPending ? 'Reject' : 'Change to Rejected'}
                           </Button>
+                          )}
                         </div>
                       )}
                       
-                      {isPending && !canAction(leave) && (
+                      {!canAction(leave) && (
                         <div className="flex gap-2 pt-2 border-t border-amber-200">
                           <Button
                             size="sm"
@@ -711,6 +719,9 @@ export function LeaveRequestsPage() {
                             <Eye className="h-3.5 w-3.5" />
                             View Details
                           </Button>
+                          {leave.status !== 'cancelled' && getId(leave.userId) !== currentUserId && (
+                            <span className="self-center text-[11px] text-slate-500">View only – no approval permission</span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -869,6 +880,7 @@ export function LeaveRequestsPage() {
                     <Button variant="outline" onClick={() => setDetailOpen(false)} className="sm:flex-1">
                       Close
                     </Button>
+                    {selectedLeave.status !== 'approved' && (
                     <Button
                       onClick={() => {
                         setDetailOpen(false);
@@ -877,8 +889,10 @@ export function LeaveRequestsPage() {
                       className="sm:flex-1 bg-emerald-600 hover:bg-emerald-700 gap-2"
                     >
                       <CheckCircle2 className="h-4 w-4" />
-                      Approve
+                      {selectedLeave.status === 'pending' ? 'Approve' : 'Change to Approved'}
                     </Button>
+                    )}
+                    {selectedLeave.status !== 'rejected' && (
                     <Button
                       onClick={() => {
                         setDetailOpen(false);
@@ -888,8 +902,9 @@ export function LeaveRequestsPage() {
                       className="sm:flex-1 gap-2"
                     >
                       <XCircle className="h-4 w-4" />
-                      Reject
+                      {selectedLeave.status === 'pending' ? 'Reject' : 'Change to Rejected'}
                     </Button>
+                    )}
                   </div>
                 )}
                 {!canAction(selectedLeave) && (
@@ -916,6 +931,11 @@ export function LeaveRequestsPage() {
             <DialogDescription>
               {decisionStatus === 'rejected' && 'Please provide a reason for the rejection.'}
               {decisionStatus === 'approved' && 'This action will approve the leave request.'}
+              {selectedLeave && selectedLeave.status !== 'pending' && (
+                <span className="mt-1 block text-amber-700">
+                  This changes the earlier decision ({selectedLeave.status}). The leave balance and attendance are updated.
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
 

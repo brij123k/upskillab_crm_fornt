@@ -29,6 +29,7 @@ import {
     Info,
     BookOpen,
     ExternalLink,
+    Link2,
     Wallet,
     AlertTriangle,
     UserCheck,
@@ -347,6 +348,9 @@ import { hasPermission } from '@/utils/permissions';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/reports/ReportUI';
 import { ApproveOrderDialog, LmsBadge, OrderLmsInfo, OrderLmsPanel } from '@/components/orders/OrderLmsControls';
+import { RazorpaySubscriptionDialog } from '@/components/orders/RazorpaySubscriptionDialog';
+import { AutopayLinkDialog, autopayLinksOf } from '@/components/orders/AutopayLinkDialog';
+import { ApprovedOrderEditDialog } from '@/components/orders/ApprovedOrderEditDialog';
 export function OrderManagementPage() {
     // State declarations
     const [orders, setOrders] = useState<OrderType[]>([]);
@@ -422,6 +426,12 @@ export function OrderManagementPage() {
     // Subscription plans of the selected order (an order can have several)
     const [subscriptionEntries, setSubscriptionEntries] = useState<SubscriptionEntry[]>([]);
     const [subscriptionEntryId, setSubscriptionEntryId] = useState('');
+    // Razorpay autopay dialog (subscription plans of approved orders)
+    const [razorpayOrder, setRazorpayOrder] = useState<OrderType | null>(null);
+    // Share dialog for the Razorpay autopay link (approved orders)
+    const [autopayLinkOrder, setAutopayLinkOrder] = useState<OrderType | null>(null);
+    // Restricted edit of approved orders (admin / approve / update_approved)
+    const [approvedEditOrder, setApprovedEditOrder] = useState<OrderType | null>(null);
 
     const [addingOrder, setAddingOrder] = useState(false);
     // Create form: a Registration of this student being completed as the admission
@@ -1185,7 +1195,8 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         setSubscriptionAuthModalOpen(true);
     };
 
-    // Subscription action: an order can have several plans; each plan has its own Cashfree session.
+    // Subscription action: plans are charged by Razorpay autopay (created on admin approval).
+    // Orders linked to Cashfree before Razorpay keep the old Cashfree auth link dialog.
     const handleSubscriptionAction = async (order: OrderType) => {
         try {
             setSubscriptionLoading(true);
@@ -1193,7 +1204,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             const entries = financials?.subscriptions || [];
             setSubscriptionEntries(entries);
 
-            if (entries.length === 1 && entries[0].cashfreeSubscriptionId) {
+            if (entries.length === 1 && entries[0].cashfreeSubscriptionId && entries[0].gateway !== 'Razorpay') {
                 setSubscriptionEntryId(entries[0]._id);
                 openSubscriptionAuthModal(order, entries[0].cashfreeSubscriptionId);
                 return;
@@ -1211,10 +1222,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 return;
             }
 
-            // Preselect the first plan that is not linked to Cashfree yet.
-            const firstUnlinked = entries.find(e => !e.cashfreeSubscriptionId && !e.gatewaySubscriptionId) || entries[0];
-            setSubscriptionEntryId(firstUnlinked?._id || '');
-            openSubscriptionCreateModal(order);
+            setRazorpayOrder(order);
         } catch (error: any) {
             toast({
                 title: 'Error',
@@ -1831,6 +1839,17 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       <Edit className="w-4 h-4 text-slate-400" />
                     </Button>
                   )}
+                  {order.Approved && (isAdminApprover || hasPermission(permissions, 'orders', 'approve') || hasPermission(permissions, 'orders', 'update_approved')) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setApprovedEditOrder(order)}
+                      className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100"
+                      title="Edit details (approved order — restricted)"
+                    >
+                      <Edit className="w-4 h-4 text-orange-500" />
+                    </Button>
+                  )}
                   {isRegistrationOrder(order) && hasPermission(permissions, 'orders', 'create') && (
                     <Button
                       variant="outline"
@@ -1892,7 +1911,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                     <Wallet className="w-4 h-4 text-orange-500" />
                   </Button>
                   {order.Approved && getOrderModes(order).includes('Subscription') && (() => {
-                    const linked = (order.subscriptions || []).some(s => !!s.cashfreeSubscriptionId?.trim())
+                    const linked = (order.subscriptions || []).some(s => !!s.cashfreeSubscriptionId?.trim() || !!s.gatewaySubscriptionId?.trim())
                       || !!order.subscriptionDetails?.cashfreeSubscriptionId?.trim();
                     return (
                       <Button
@@ -1900,7 +1919,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                         size="sm"
                         onClick={() => handleSubscriptionAction(order)}
                         className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100"
-                        title={linked ? "Subscription: auth link / create" : "Create Subscription"}
+                        title={linked ? "Subscription autopay: link & installments" : "Create subscription autopay"}
                         disabled={subscriptionLoading}
                       >
                         {linked ? (
@@ -1911,6 +1930,17 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       </Button>
                     );
                   })()}
+                  {order.Approved && autopayLinksOf(order).length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setAutopayLinkOrder(order)}
+                      className="h-8 w-8 p-0 rounded-lg hover:bg-emerald-50"
+                      title="Autopay link — copy / share with the student"
+                    >
+                      <Link2 className="w-4 h-4 text-emerald-600" />
+                    </Button>
+                  )}
                   {hasPermission(permissions, 'orders', 'payment_link_generator') &&
                     order.Approved && order.status !== 'Fully Paid' &&
                     (getOrderModes(order).includes('Lumpsum') || getOrderModes(order).includes('Credit')) && (
@@ -2402,6 +2432,19 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
   order={approveTarget}
   onClose={() => setApproveTarget(null)}
   onApproved={() => fetchOrders()}
+/>
+<AutopayLinkDialog order={autopayLinkOrder} onClose={() => setAutopayLinkOrder(null)} />
+<ApprovedOrderEditDialog order={approvedEditOrder as any} onClose={() => setApprovedEditOrder(null)} onSaved={() => fetchOrders()} />
+<RazorpaySubscriptionDialog
+  order={razorpayOrder}
+  isAdmin={isAdminApprover}
+  onClose={() => setRazorpayOrder(null)}
+  onChanged={() => fetchOrders()}
+  onOpenCashfree={(sessionId) => {
+    const target = razorpayOrder;
+    setRazorpayOrder(null);
+    if (target) openSubscriptionAuthModal(target, sessionId);
+  }}
 />
 <Dialog open={viewModalOpen} onOpenChange={setViewModalOpen}>
   <DialogContent className="rounded-2xl max-w-4xl max-h-[80vh] overflow-y-auto 

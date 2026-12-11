@@ -235,7 +235,7 @@ export function OfferLetterModal({ open, onOpenChange, userId, userName, onChang
           crmLoginUrl: cred.crmLoginUrl.trim() || undefined,
           resendOnly,
         }),
-      resendOnly ? 'Login details emailed again with a new CRM password' : 'Panel activated and login details emailed',
+      resendOnly ? 'Login details emailed again (CRM password reset)' : 'Panel activated and login details emailed',
     );
   };
 
@@ -452,9 +452,9 @@ export function OfferLetterModal({ open, onOpenChange, userId, userName, onChang
                       </Field>
                       <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs leading-relaxed text-sky-900 sm:col-span-2">
                         <p className="font-semibold">CRM login</p>
-                        <p>The <b>company email</b> above also becomes the employee’s CRM login email. The CRM password is <b>generated automatically</b> and sent in the email – nobody has to type it.</p>
+                        <p>The <b>company email</b> above also becomes the employee’s CRM login email. The CRM password is <b>first name@first 4 digits of the phone number</b> and is sent in the email.</p>
                         <p className="mt-1">The email goes to <b>{personalEmail}</b> with: company email + password + email login link, CRM login email + password + CRM login link, and first-login instructions.</p>
-                        {joining.status === 'joined' && <p className="mt-1 text-amber-800">Sending again creates a new CRM password; the old one stops working.</p>}
+                        {joining.status === 'joined' && <p className="mt-1 text-amber-800">Sending again resets the CRM password to first name@first 4 phone digits (any password the employee changed stops working).</p>}
                       </div>
                     </div>
                     {beforeJoining && joining.status !== 'joined' && (

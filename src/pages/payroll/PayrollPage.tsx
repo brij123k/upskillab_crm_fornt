@@ -634,8 +634,12 @@ function RulesTab({ canEdit }: { canEdit: boolean }) {
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
           <div>
-            <p className="text-sm font-semibold text-slate-800">Salary components (% of CTC)</p>
-            <p className="text-xs text-slate-500">Total gross salary must be exactly 100% of CTC.</p>
+            <p className="text-sm font-semibold text-slate-800">Salary components ({rules.statutory.pf.includedInCtc !== false ? '% of gross salary' : '% of CTC'})</p>
+            <p className="text-xs text-slate-500">
+              {rules.statutory.pf.includedInCtc !== false
+                ? 'Gross salary = CTC − employer PF (or the full CTC when there is no PF). The components must add up to exactly 100% of gross.'
+                : 'Total gross salary must be exactly 100% of CTC.'}
+            </p>
           </div>
           <span className={cn('rounded-full px-3 py-1 text-sm font-bold', total === 100 ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')}>Total {total}%</span>
         </div>
@@ -644,7 +648,7 @@ function RulesTab({ canEdit }: { canEdit: boolean }) {
             <thead className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-2 font-semibold">Component</th>
-                <th className="w-32 px-4 py-2 font-semibold">% of CTC</th>
+                <th className="w-32 px-4 py-2 font-semibold">{rules.statutory.pf.includedInCtc !== false ? '% of gross' : '% of CTC'}</th>
                 <th className="px-4 py-2 font-semibold">PF eligible</th>
                 <th className="px-4 py-2 font-semibold" title="Takes the rupee rounding difference">Rounding</th>
                 <th className="px-4 py-2" />
@@ -690,10 +694,17 @@ function RulesTab({ canEdit }: { canEdit: boolean }) {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1"><Label className="text-xs">Employee % of PF wage</Label>{numInput(rules.statutory.pf.employeeRate, (v) => setStat('pf', { employeeRate: Number(v) }))}</div>
             <div className="space-y-1"><Label className="text-xs">Employer %</Label>{numInput(rules.statutory.pf.employerRate, (v) => setStat('pf', { employerRate: Number(v) }))}</div>
-            <div className="space-y-1"><Label className="text-xs">PF wage ceiling (₹/month)</Label>{numInput(rules.statutory.pf.wageCeiling, (v) => setStat('pf', { wageCeiling: Number(v) }))}</div>
-            <label className="flex items-end gap-2 pb-2 text-sm"><Checkbox checked={rules.statutory.pf.capAtCeiling} disabled={ro} onCheckedChange={(v) => setStat('pf', { capAtCeiling: v === true })} /> Cap PF wage at ceiling</label>
+            <div className="space-y-1"><Label className="text-xs">Minimum Basic for PF (₹/month)</Label>{numInput(rules.statutory.pf.minBasic ?? 15000, (v) => setStat('pf', { minBasic: v === '' ? 0 : Number(v) }))}</div>
+            <div className="space-y-1"><Label className="text-xs">PF wage cap (₹/month)</Label>{numInput(rules.statutory.pf.wageCeiling, (v) => setStat('pf', { wageCeiling: Number(v) }))}</div>
+            <label className="flex items-center gap-2 text-sm"><Checkbox checked={rules.statutory.pf.capAtCeiling} disabled={ro} onCheckedChange={(v) => setStat('pf', { capAtCeiling: v === true })} /> PF only up to the cap</label>
+            <label className="flex items-center gap-2 text-sm"><Checkbox checked={rules.statutory.pf.includedInCtc !== false} disabled={ro} onCheckedChange={(v) => setStat('pf', { includedInCtc: v === true })} /> Employer PF included in CTC</label>
           </div>
-          <p className="mt-2 text-xs text-slate-500">PF wage = sum of PF-eligible components (normally Basic).</p>
+          <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-slate-500">
+            <li>PF wage = PF-eligible components (normally Basic). The rule is chosen from the resulting monthly Basic.</li>
+            <li>Basic below the minimum: no PF, the automatic TDS below applies instead.</li>
+            <li>Basic from the minimum up to the cap: PF on the actual Basic. Above the cap: PF on the cap only.</li>
+            <li>{rules.statutory.pf.includedInCtc !== false ? 'Employer PF is taken out of the CTC: Gross = CTC − employer PF.' : 'Old method: employer PF is paid on top of the CTC.'}</li>
+          </ul>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3 flex items-center justify-between">
@@ -711,12 +722,12 @@ function RulesTab({ canEdit }: { canEdit: boolean }) {
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-slate-800">Automatic TDS when PF is not opted</p>
-            <p className="text-xs text-slate-500">Employees whose salary structure has PF switched off get this % of gross deducted as TDS every month, unless a monthly TDS amount is entered for them.</p>
+            <p className="text-sm font-semibold text-slate-800">Automatic TDS when there is no PF</p>
+            <p className="text-xs text-slate-500">Applies when the monthly Basic is below the PF minimum, or PF is switched off in the employee’s salary structure (never together with PF). A monthly TDS amount entered for an employee replaces it.</p>
           </div>
           <div className="flex items-center gap-2">
             <div className="w-24">{numInput(rules.statutory.tds?.noPfPercent ?? 2, (v) => setStat('tds', { noPfPercent: v === '' ? 0 : Number(v) }))}</div>
-            <span className="text-sm text-slate-500">% of gross</span>
+            <span className="text-sm text-slate-500">{rules.statutory.pf.includedInCtc !== false ? '% of Basic' : '% of gross'}</span>
           </div>
         </div>
       </div>

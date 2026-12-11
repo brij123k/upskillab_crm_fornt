@@ -16,6 +16,7 @@ import ApiConfig from '@/config/apiConfig';
 import { getDataHandler, postDataHandler } from '@/config/services';
 import { BLOOD_GROUPS, EMERGENCY_RELATIONS, EMPTY_PERSONAL_DETAILS, toPersonalDetails } from '@/components/PersonalDetailsForm';
 import { FileField } from '@/components/onboarding/FileField';
+import { PortalShell as Shell } from '@/components/onboarding/PortalShell';
 import type { PersonalDetails } from '@/types/user';
 import logo from '@/assets/logo.png';
 
@@ -267,33 +268,10 @@ function validateExperience(f: FormState): Errors {
 /* small layout pieces                                                 */
 /* ------------------------------------------------------------------ */
 
-const Shell = ({ children, hrEmail }: { children: React.ReactNode; hrEmail?: string }) => (
-  <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#fff7ed_0%,_#f8fafc_45%,_#ffffff_100%)]">
-    <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur">
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
-        <div className="flex items-center gap-3">
-          <img src={logo} alt="Upskillab" className="h-8 w-auto" />
-          <span className="hidden h-5 w-px bg-slate-200 sm:block" />
-          <span className="hidden text-sm font-semibold text-slate-700 sm:block">Employee Onboarding</span>
-        </div>
-        <a href={`mailto:${hrEmail || DEFAULT_HR_EMAIL}`} className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-orange-600">
-          <Mail className="h-3.5 w-3.5" />
-          <span className="truncate">{hrEmail || DEFAULT_HR_EMAIL}</span>
-        </a>
-      </div>
-    </header>
-    <main className="mx-auto max-w-5xl px-4 py-6 md:py-10">{children}</main>
-    <footer className="pb-8 text-center text-xs text-slate-400">
-      <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />
-      Your information is encrypted in transit and visible only to the HR / administration team.
-    </footer>
-  </div>
-);
-
 const Message = ({ icon, title, text, hrEmail, children }: { icon: React.ReactNode; title: string; text: string; hrEmail?: string; children?: React.ReactNode }) => (
   <Shell hrEmail={hrEmail}>
-    <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm md:p-10">
-      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-orange-50">{icon}</div>
+    <div className="mx-auto max-w-2xl rounded-[18px] border border-[#ece7e1] bg-white px-6 py-12 text-center shadow-[0_12px_35px_rgba(67,20,7,0.06)] md:px-12">
+      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-orange-50">{icon}</div>
       <h1 className="mt-4 text-2xl font-bold text-slate-800">{title}</h1>
       <p className="mt-2 text-sm leading-relaxed text-slate-500">{text}</p>
       {children}
@@ -303,14 +281,14 @@ const Message = ({ icon, title, text, hrEmail, children }: { icon: React.ReactNo
 
 function Section({ icon: Icon, title, subtitle, children, action }: { icon: any; title: string; subtitle?: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+    <section className="rounded-2xl border border-[#efe9e3] bg-[#fdfbf9]">
+      <div className="flex items-start justify-between gap-3 px-5 pt-5">
         <div className="flex items-start gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-600">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-100/70 text-orange-600">
             <Icon className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+            <h3 className="text-[15px] font-bold text-slate-800">{title}</h3>
             {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
           </div>
         </div>
@@ -324,8 +302,8 @@ function Section({ icon: Icon, title, subtitle, children, action }: { icon: any;
 function Field({ label, required, error, children, className }: { label: string; required?: boolean; error?: string; children: React.ReactNode; className?: string }) {
   return (
     <div className={cn('space-y-1.5', className)}>
-      <label className="text-sm font-medium text-slate-700">
-        {label} {required ? <span className="text-red-500">*</span> : <span className="text-xs font-normal text-slate-400">(optional)</span>}
+      <label className="text-[13px] font-semibold text-slate-700">
+        {label} {required ? <span className="text-rose-500">*</span> : <span className="text-xs font-normal text-slate-400">(optional)</span>}
       </label>
       {children}
       {error && <p className="text-xs text-red-600">{error}</p>}
@@ -333,7 +311,11 @@ function Field({ label, required, error, children, className }: { label: string;
   );
 }
 
-const inputCls = (err?: string) => cn('h-10 rounded-lg', err && 'border-red-300 focus-visible:ring-red-300');
+const inputCls = (err?: string) =>
+  cn(
+    'h-11 rounded-[10px] border-[#e3ddd6] bg-white placeholder:text-slate-400 focus-visible:border-orange-400 focus-visible:ring-2 focus-visible:ring-orange-500/15 focus-visible:ring-offset-0',
+    err && 'border-red-300 focus-visible:border-red-400 focus-visible:ring-red-300/30',
+  );
 
 function ReviewRow({ label, value }: { label: string; value?: React.ReactNode }) {
   return (
@@ -662,45 +644,42 @@ export function EmployeeOnboardingPage() {
   ];
 
   const EmployeeCard = (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="h-16 bg-gradient-to-r from-orange-500 via-orange-400 to-amber-400" />
-      <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
-        <div className="-mt-10 flex items-end gap-3">
-          <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-4 border-white bg-slate-100 shadow">
-            {form.profileImage ? (
-              <img src={form.profileImage} alt="Profile" className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-2xl font-bold text-slate-400">{u.name.charAt(0).toUpperCase()}</div>
-            )}
-            {uploadingPhoto && (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                <Loader2 className="h-5 w-5 animate-spin text-white" />
-              </div>
-            )}
-            {step < REVIEW && (
-              <button
-                type="button"
-                onClick={() => photoInputRef.current?.click()}
-                disabled={uploadingPhoto}
-                className="absolute bottom-0 right-0 flex h-7 w-7 items-center justify-center rounded-tl-lg bg-orange-500 text-white hover:bg-orange-600"
-                title={form.profileImage ? 'Change photo' : 'Upload photo'}
-              >
-                <Camera className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhoto} />
-          <div className="pb-1">
-            <p className="text-lg font-bold leading-tight text-slate-800">{u.name}</p>
-            <p className="text-xs text-slate-500">{[u.role, u.department].filter(Boolean).join(' · ') || 'New employee'}</p>
-          </div>
+    <div className="rounded-2xl border border-[#efe9e3] bg-[#fdfbf9] p-4">
+      <div className="flex items-center gap-3">
+        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border-2 border-white bg-orange-100 shadow-sm">
+          {form.profileImage ? (
+            <img src={form.profileImage} alt="Profile" className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-xl font-bold text-orange-600">{u.name.charAt(0).toUpperCase()}</div>
+          )}
+          {uploadingPhoto && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+              <Loader2 className="h-5 w-5 animate-spin text-white" />
+            </div>
+          )}
+          {step < REVIEW && (
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={uploadingPhoto}
+              className="absolute bottom-0 right-0 flex h-6 w-6 items-center justify-center rounded-tl-lg bg-[#f86306] text-white hover:bg-[#e05705]"
+              title={form.profileImage ? 'Change photo' : 'Upload photo'}
+            >
+              <Camera className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhoto} />
+        <div className="min-w-0">
+          <p className="truncate text-base font-bold leading-tight text-slate-800">{u.name}</p>
+          <p className="truncate text-xs text-slate-500">{[u.role, u.department].filter(Boolean).join(' · ') || 'New employee'}</p>
         </div>
       </div>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-slate-100 px-5 py-4 md:grid-cols-3 lg:grid-cols-6">
+      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-[#efe9e3] pt-3 md:grid-cols-3 xl:grid-cols-6">
         {registered.map(([k, v]) => (
           <div key={k} className="min-w-0">
-            <dt className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{k}</dt>
-            <dd className={cn('truncate text-sm font-medium', k === 'Onboarding ID' ? 'text-orange-600' : 'text-slate-800')} title={String(v ?? '')}>{v ?? '—'}</dd>
+            <dt className="text-[11px] text-slate-400">{k}</dt>
+            <dd className={cn('truncate text-[13px] font-semibold', k === 'Onboarding ID' ? 'text-orange-600' : 'text-slate-800')} title={String(v ?? '')}>{v ?? '—'}</dd>
           </div>
         ))}
       </dl>
@@ -718,51 +697,62 @@ export function EmployeeOnboardingPage() {
       'If experienced: offer, experience & relieving letters and last 3 salary slips of your last 1–2 companies',
     ];
     return (
-      <Shell hrEmail={hrEmail}>
-        {CorrectionBanner && <div className="mb-6">{CorrectionBanner}</div>}
-        <div className="grid gap-6 lg:grid-cols-5">
-          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-500 via-orange-500 to-amber-500 p-7 text-white shadow-lg shadow-orange-200 md:p-10 lg:col-span-3">
-            <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/10" />
-            <div className="absolute -bottom-20 right-10 h-40 w-40 rounded-full bg-white/10" />
-            <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-orange-100">Welcome aboard</p>
-            <h1 className="relative mt-3 text-3xl font-bold leading-tight md:text-4xl">Hello {firstName}, welcome to Upskillab!</h1>
-            <p className="relative mt-4 max-w-lg text-sm leading-relaxed text-orange-50 md:text-base">
-              We're excited to have you join the team. Before your first day, please complete your onboarding form so we can set up your
-              employee records, payroll and access.
-            </p>
-            <div className="relative mt-6 flex flex-wrap gap-3 text-xs">
-              <span className="rounded-full bg-white/15 px-3 py-1.5">Onboarding ID: <strong>{onboardingId ?? '—'}</strong></span>
-              <span className="rounded-full bg-white/15 px-3 py-1.5"><Clock className="mr-1 inline h-3.5 w-3.5" />Takes about 10 minutes</span>
+      <Shell
+        hrEmail={hrEmail}
+        hero={{
+          eyebrow: 'People & Culture · New joiner experience',
+          title: <>Welcome aboard, {firstName}!</>,
+          text: 'We’re excited to have you join Upskillab. Let’s get a few details so we can set up your employee records, payroll and access before your first day.',
+          extra: (
+            <div className="mt-5 flex flex-wrap gap-2 text-xs">
+              <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5">Onboarding ID: <strong>{onboardingId ?? '—'}</strong></span>
+              <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5"><Clock className="mr-1 inline h-3.5 w-3.5" />Takes about 10 minutes</span>
             </div>
-            <Button onClick={() => goTo(PERSONAL)} size="lg" className="relative mt-8 h-14 rounded-xl bg-white px-8 text-base font-bold text-white shadow-xl shadow-orange-900/20 ring-2 ring-white/60 transition-transform hover:-translate-y-0.5 hover:bg-orange-50">
-              Start <ArrowRight className="ml-2 h-5 w-5" />
-            </Button>
-          </div>
+          ),
+        }}
+      >
+        <div className="grid items-start gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+          <aside className="rounded-[18px] border border-[#ece7e1] bg-white p-5 shadow-[0_12px_35px_rgba(67,20,7,0.06)]">
+            <p className="text-[13px] font-bold text-slate-800">How it works</p>
+            <ol className="mt-3">
+              {STEPS.map((s, i) => (
+                <li key={s.key} className="flex items-start gap-3 py-2.5">
+                  <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border border-[#e6dfd8] bg-white text-xs font-bold text-slate-500">{i + 1}</span>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-semibold text-slate-700">{STEP_DETAILS[i].title}</span>
+                    <span className="block text-xs text-slate-400">{STEP_DETAILS[i].desc}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-4 rounded-xl bg-orange-50 p-3.5 text-xs text-slate-600">
+              <strong className="mb-1 block text-orange-800">Save as you go</strong>
+              Your progress is saved on this device, and you can go back to any step before submitting.
+            </div>
+          </aside>
 
-          <div className="space-y-4 lg:col-span-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="text-sm font-semibold text-slate-800">How it works</h2>
-              <ol className="mt-4 space-y-4">
-                {STEPS.map((s, i) => (
-                  <li key={s.key} className="flex items-start gap-3">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-50 text-xs font-bold text-orange-600">{i + 1}</span>
-                    <div>
-                      <p className="text-sm font-medium text-slate-800">{STEP_DETAILS[i].title}</p>
-                      <p className="text-xs text-slate-500">{STEP_DETAILS[i].desc}</p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
+          <section className="rounded-[18px] border border-[#ece7e1] bg-white p-6 shadow-[0_12px_35px_rgba(67,20,7,0.06)] md:p-8">
+            {CorrectionBanner && <div className="mb-6">{CorrectionBanner}</div>}
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-orange-600">Before you start</p>
+            <h2 className="mt-1 text-[25px] font-bold text-slate-900">Keep these ready</h2>
+            <p className="mb-6 mt-1 text-sm text-slate-500">Having these documents at hand makes the form quick. Clear photos or scans work fine.</p>
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {checklist.map((c) => (
+                <li key={c} className="flex gap-2.5 rounded-xl border border-[#efe9e3] bg-[#fdfbf9] p-3.5 text-sm text-slate-700">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
+                  {c}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-6 rounded-xl border border-orange-100 bg-orange-50/60 p-4 text-[13px] text-slate-600">
+              <strong className="text-orange-800">Privacy:</strong> your details are shared securely and are visible only to the HR / administration team.
             </div>
-            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-amber-900"><FileText className="h-4 w-4" /> Keep these ready</h2>
-              <ul className="mt-3 space-y-2">
-                {checklist.map((c) => (
-                  <li key={c} className="flex gap-2 text-sm text-amber-900/80"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />{c}</li>
-                ))}
-              </ul>
+            <div className="mt-7 flex justify-end border-t border-[#efe9e3] pt-5">
+              <Button onClick={() => goTo(PERSONAL)} className="h-12 rounded-[10px] bg-[#f86306] px-7 text-sm font-bold text-white shadow-[0_6px_15px_rgba(248,99,6,0.3)] hover:bg-[#e05705]">
+                Start onboarding <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
             </div>
-          </div>
+          </section>
         </div>
       </Shell>
     );
@@ -1255,115 +1245,97 @@ export function EmployeeOnboardingPage() {
     [REVIEW]: { title: 'Preview & submit', subtitle: 'One last look before sending it to HR.' },
   };
 
-  const StepIcon = STEPS[step - 1].icon;
-  const progress = Math.round(((step - 1) / STEPS.length) * 100);
+  const progress = Math.round((step / STEPS.length) * 100);
   const nextLabel = step < REVIEW ? STEP_DETAILS[step].title : '';
   const backLabel = step === PERSONAL ? 'Welcome' : STEP_DETAILS[step - 2].title;
 
   return (
-    <Shell hrEmail={hrEmail}>
-      <div ref={topRef} className="scroll-mt-20 space-y-6 pb-24 sm:pb-0">
-        {EmployeeCard}
+    <Shell
+      hrEmail={hrEmail}
+      hero={{
+        eyebrow: `Step ${step} of ${STEPS.length} · ${STEP_DETAILS[step - 1].title}`,
+        title: <>Hi {firstName}, let’s finish your onboarding</>,
+        text: 'Use the details shown on your official documents. You can move back to review anything before submitting.',
+      }}
+    >
+      <div ref={topRef} className="grid scroll-mt-6 items-start gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+        {/* Progress + steps */}
+        <aside className="rounded-[18px] border border-[#ece7e1] bg-white p-4 shadow-[0_12px_35px_rgba(67,20,7,0.06)] sm:p-5 lg:sticky lg:top-4">
+          <div className="flex items-center justify-between text-[13px] font-bold">
+            <span className="text-slate-800">Your onboarding</span>
+            <span className="text-orange-600">{progress}%</span>
+          </div>
+          <div className="mb-4 mt-3 h-[7px] overflow-hidden rounded-full bg-[#f1ece7]">
+            <div className="h-full rounded-full bg-gradient-to-r from-[#f86306] to-amber-400 transition-all duration-300" style={{ width: `${progress}%` }} />
+          </div>
+          <VerticalStepper step={step} onJump={(n) => n < step && goTo(n)} />
+          <div className="mt-5 hidden rounded-xl bg-orange-50 p-3.5 text-xs text-slate-600 lg:block">
+            <strong className="mb-1 block text-orange-800">{step === REVIEW ? 'Almost there!' : 'Need help?'}</strong>
+            {step === REVIEW
+              ? 'Check everything once more. After you submit, HR will verify your details and documents.'
+              : 'Our HR team is happy to help with any question about your onboarding.'}
+            <a href={`mailto:${hrEmail}`} className="mt-2 flex items-center gap-1.5 font-semibold text-orange-700 hover:underline">
+              <Mail className="h-3.5 w-3.5" /> {hrEmail}
+            </a>
+          </div>
+        </aside>
 
-        <div className="grid gap-6 lg:grid-cols-[270px_minmax(0,1fr)]">
-          {/* Sidebar: progress + steps (desktop) */}
-          <aside className="hidden lg:block">
-            <div className="sticky top-20 space-y-4">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700">Your progress</span>
-                  <span className="font-semibold text-orange-600">{progress}%</span>
-                </div>
-                <div className="mb-5 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all" style={{ width: `${progress}%` }} />
-                </div>
-                <VerticalStepper step={step} onJump={(n) => n < step && goTo(n)} />
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-slate-900 p-5 text-white shadow-sm">
-                <p className="text-sm font-semibold">Need help?</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-300">Our HR team is happy to help with any question about your onboarding.</p>
-                <a href={`mailto:${hrEmail}`} className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20">
-                  <Mail className="h-3.5 w-3.5" /> {hrEmail}
-                </a>
-              </div>
-            </div>
-          </aside>
+        {/* Main panel */}
+        <section className="min-w-0 rounded-[18px] border border-[#ece7e1] bg-white p-5 shadow-[0_12px_35px_rgba(67,20,7,0.06)] sm:p-7 md:p-8">
+          <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-orange-600">
+            Step {String(step).padStart(2, '0')} · {STEP_DETAILS[step - 1].title}
+          </p>
+          <h2 className="mt-1 text-[25px] font-bold leading-tight text-slate-900">{stepMeta[step].title}</h2>
+          <p className="mb-6 mt-1 text-sm text-slate-500">{stepMeta[step].subtitle}</p>
 
-          {/* Main column */}
-          <div className="min-w-0 space-y-5">
-            {/* mobile progress */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:hidden">
-              <div className="mb-2 flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-700">Step {step} of {STEPS.length}</span>
-                <span className="font-semibold text-orange-600">{progress}% complete</span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                <div className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all" style={{ width: `${progress}%` }} />
-              </div>
-            </div>
-
-            {/* step header */}
-            <div className="flex items-start gap-4 rounded-2xl border border-orange-100 bg-gradient-to-r from-orange-50 to-white p-5">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-orange-500 text-white shadow-md shadow-orange-200">
-                <StepIcon className="h-6 w-6" />
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-orange-600">Step {step} of {STEPS.length}</p>
-                <h1 className="mt-0.5 text-xl font-bold text-slate-900 sm:text-2xl">{stepMeta[step].title}</h1>
-                <p className="mt-0.5 text-sm text-slate-600">{stepMeta[step].subtitle}</p>
-              </div>
-            </div>
-
+          <div className="space-y-5">
+            {EmployeeCard}
             {CorrectionBanner}
             {step === PERSONAL && personalStep}
             {step === BANK && bankStep}
             {step === EDUCATION && educationStep}
             {step === EXPERIENCE && experienceStep}
             {step === REVIEW && reviewStep}
-
-            {/* action bar: fixed at the bottom on phones, inline card on larger screens */}
-            <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white px-4 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] sm:static sm:rounded-2xl sm:border sm:px-5 sm:py-4 sm:shadow-sm">
-              <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
-                <Button
-                  variant="outline"
-                  onClick={() => goTo(step - 1)}
-                  disabled={submitting}
-                  className="h-12 rounded-xl border-2 border-slate-300 bg-white px-4 font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50 sm:px-5"
-                >
-                  <ArrowLeft className="h-4 w-4 sm:mr-2" />
-                  <span className="hidden sm:inline">Back to {backLabel}</span>
-                </Button>
-                {step < REVIEW ? (
-                  <Button
-                    onClick={next}
-                    className="h-12 flex-1 rounded-xl bg-gradient-to-r from-orange-500 to-orange-600 px-6 text-base font-semibold text-white shadow-lg shadow-orange-200 hover:from-orange-600 hover:to-orange-700 sm:flex-none sm:px-8"
-                  >
-                    <span className="flex flex-col items-start leading-tight">
-                      <span>{step === EXPERIENCE ? 'Save & preview' : 'Save & continue'}</span>
-                      <span className="text-[11px] font-normal text-orange-100">Next: {nextLabel}</span>
-                    </span>
-                    <ArrowRight className="ml-3 h-5 w-5" />
-                  </Button>
-                ) : (
-                  <div className="flex flex-1 flex-col items-end gap-1 sm:flex-none">
-                    <Button
-                      onClick={handleSubmit}
-                      disabled={submitting || !confirmed}
-                      className="h-12 w-full rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-8 text-base font-semibold text-white shadow-lg shadow-emerald-200 hover:from-emerald-600 hover:to-emerald-700 disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none sm:w-auto"
-                    >
-                      {submitting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Send className="mr-2 h-5 w-5" />}
-                      Submit for HR review
-                    </Button>
-                    {!confirmed && <span className="text-[11px] text-slate-500">Tick the declaration above to submit</span>}
-                  </div>
-                )}
-              </div>
-            </div>
-            <p className="hidden items-center justify-center gap-1.5 text-xs text-slate-400 sm:flex">
-              <Briefcase className="h-3.5 w-3.5" /> Your progress is saved on this device automatically.
-            </p>
           </div>
-        </div>
+
+          {/* Actions */}
+          <div className="mt-7 flex items-center justify-between gap-3 border-t border-[#efe9e3] pt-5">
+            <Button
+              variant="ghost"
+              onClick={() => goTo(step - 1)}
+              disabled={submitting}
+              className="h-11 rounded-[10px] bg-[#f3efeb] px-4 text-[13px] font-bold text-slate-600 hover:bg-[#ebe5df] sm:px-5"
+            >
+              <ArrowLeft className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">Back to {backLabel}</span>
+            </Button>
+            {step < REVIEW ? (
+              <Button
+                onClick={next}
+                className="h-11 rounded-[10px] bg-[#f86306] px-5 text-[13px] font-bold text-white shadow-[0_6px_15px_rgba(248,99,6,0.3)] hover:bg-[#e05705] sm:px-6"
+              >
+                {step === EXPERIENCE ? 'Save & preview' : 'Continue'}
+                <span className="ml-1 hidden font-normal text-orange-100 sm:inline">· {nextLabel}</span>
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            ) : (
+              <div className="flex flex-col items-end gap-1">
+                <Button
+                  onClick={handleSubmit}
+                  disabled={submitting || !confirmed}
+                  className="h-11 rounded-[10px] bg-[#f86306] px-6 text-[13px] font-bold text-white shadow-[0_6px_15px_rgba(248,99,6,0.3)] hover:bg-[#e05705] disabled:bg-slate-300 disabled:shadow-none"
+                >
+                  {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+                  Submit onboarding
+                </Button>
+                {!confirmed && <span className="text-[11px] text-slate-500">Tick the declaration above to submit</span>}
+              </div>
+            )}
+          </div>
+          <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-slate-400">
+            <Briefcase className="h-3.5 w-3.5" /> Your progress is saved on this device automatically.
+          </p>
+        </section>
       </div>
     </Shell>
   );
@@ -1379,43 +1351,37 @@ const STEP_DETAILS = [
 
 function VerticalStepper({ step, onJump }: { step: number; onJump: (n: number) => void }) {
   return (
-    <ol className="relative space-y-1">
+    <ol className="grid grid-cols-5 gap-1 lg:block">
       {STEPS.map((s, i) => {
         const n = i + 1;
         const done = step > n;
         const active = step === n;
-        const Icon = s.icon;
         return (
-          <li key={s.key} className="relative">
-            {i < STEPS.length - 1 && (
-              <span className={cn('absolute left-[19px] top-11 h-[calc(100%-28px)] w-0.5', done ? 'bg-emerald-400' : 'bg-slate-200')} />
-            )}
+          <li key={s.key}>
             <button
               type="button"
               onClick={() => onJump(n)}
               disabled={!done}
+              title={done ? 'Completed · click to edit' : STEP_DETAILS[i].desc}
               className={cn(
-                'flex w-full items-start gap-3 rounded-xl p-2 text-left transition-colors',
-                active && 'bg-orange-50',
-                done && 'hover:bg-slate-50',
-                !done && !active && 'cursor-default',
+                'flex w-full flex-col items-center gap-1 rounded-xl py-2 text-center text-[10px] transition-colors lg:flex-row lg:gap-3 lg:px-2 lg:py-2.5 lg:text-left lg:text-[13px]',
+                active ? 'font-bold text-orange-600' : done ? 'text-emerald-600 hover:bg-emerald-50/60' : 'cursor-default text-slate-400',
               )}
             >
               <span
                 className={cn(
-                  'relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 bg-white',
-                  done && 'border-emerald-500 bg-emerald-500 text-white',
-                  active && 'border-orange-500 bg-orange-500 text-white shadow-md shadow-orange-200',
-                  !done && !active && 'border-slate-200 text-slate-400',
+                  'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border bg-white text-xs font-bold',
+                  active && 'border-orange-300 bg-orange-50 text-orange-600',
+                  done && 'border-emerald-200 bg-emerald-50 text-emerald-600',
+                  !active && !done && 'border-[#e6dfd8] text-slate-400',
                 )}
               >
-                {done ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                {done ? '✓' : n}
               </span>
-              <span className="min-w-0 pt-0.5">
-                <span className={cn('block text-sm font-semibold', active ? 'text-slate-900' : done ? 'text-slate-700' : 'text-slate-400')}>
-                  {STEP_DETAILS[i].title}
-                </span>
-                <span className="block text-xs text-slate-500">
+              <span className="min-w-0 leading-tight">
+                <span className="block lg:hidden">{s.label}</span>
+                <span className="hidden lg:block">{STEP_DETAILS[i].title}</span>
+                <span className="hidden text-[11px] font-normal text-slate-400 lg:block">
                   {done ? 'Completed · click to edit' : active ? 'In progress' : STEP_DETAILS[i].desc}
                 </span>
               </span>

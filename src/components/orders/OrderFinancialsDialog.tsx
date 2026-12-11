@@ -170,8 +170,22 @@ export function OrderFinancialsDialog({
       const body: Record<string, any> = { ...buildPaymentSourcesPayload(draft) };
       if (toMoney(draftFinalFee) !== toMoney(data.finalFee)) body.finalFee = toMoney(draftFinalFee);
       if (reason.trim()) body.reason = reason.trim();
-      await patchTokenDataHandler(ApiConfig.updateOrderFinancials(data.orderId), body, true);
+      const saved: any = await patchTokenDataHandler(ApiConfig.updateOrderFinancials(data.orderId), body, true);
       toast({ title: 'Saved', description: 'Payment sources updated' });
+      // Approved order: a new / changed subscription plan gets a new Razorpay autopay link.
+      const rzp = saved?.razorpayResult ?? saved?.data?.razorpayResult;
+      const created = (rzp?.results || []).filter((r: any) => r.status === 'created');
+      const failed = (rzp?.results || []).filter((r: any) => r.status === 'failed');
+      if (created.length) {
+        toast({ title: 'New autopay link created', description: 'Razorpay sent the new link to the student. Share it again from the green link button.' });
+      }
+      if (failed.length || rzp?.ok === false) {
+        toast({
+          title: 'Razorpay autopay not created',
+          description: `${failed.map((r: any) => r.message).join('; ') || rzp?.message}. Retry from the subscription button.`,
+          variant: 'destructive',
+        });
+      }
       setEditing(false);
       await load();
       onChanged?.();

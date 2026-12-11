@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import axios from 'axios';
-import { BadgeCheck, Download, FileText, Loader2, Lock, Mail, ThumbsDown, ThumbsUp, XCircle } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, BriefcaseBusiness, CalendarDays, Download, FileText, Hash, Loader2, Lock, Mail, ThumbsDown, ThumbsUp, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import ApiConfig from '@/config/apiConfig';
-import logo from '@/assets/letterhead/logo.png';
 import { longDate } from '@/lib/letterTemplates';
+import { cn } from '@/lib/utils';
+import { PORTAL_HR_EMAIL, PortalShell } from '@/components/onboarding/PortalShell';
 
 type Offer = {
   name: string;
@@ -25,7 +26,10 @@ const errorText = (e: any, fallback: string) => {
   return Array.isArray(m) ? m.join(', ') : typeof m === 'string' && m ? m : fallback;
 };
 
-/** Public page from the offer email: read the letter, then accept or decline (with a reason). */
+const card = 'rounded-[18px] border border-[#ece7e1] bg-white shadow-[0_12px_35px_rgba(67,20,7,0.06)]';
+const kicker = 'text-[11px] font-extrabold uppercase tracking-[0.12em] text-orange-600';
+
+/** Public page from the offer email: read the letter, then accept or decline (with a reason). Same layout as the onboarding form. */
 export function OfferLetterResponsePage() {
   const { token = '' } = useParams();
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -62,110 +66,309 @@ export function OfferLetterResponsePage() {
     }
   };
 
-  const hrEmail = offer?.hrEmail || 'hr@upskillab.com';
+  const hrEmail = offer?.hrEmail || PORTAL_HR_EMAIL;
   const first = (offer?.name || '').split(' ')[0];
 
-  return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_#fff7ed_0%,_#f8fafc_45%,_#ffffff_100%)]">
-      <header className="border-b border-slate-200/80 bg-white/90">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-          <img src={logo} alt="Upskillab" className="h-8 w-auto" />
-          <a href={`mailto:${hrEmail}`} className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-orange-600"><Mail className="h-3.5 w-3.5" /> {hrEmail}</a>
-        </div>
-      </header>
-      <main className="mx-auto max-w-3xl px-4 py-8">
-        {loading ? (
-          <div className="flex justify-center py-20"><Loader2 className="h-7 w-7 animate-spin text-orange-500" /></div>
-        ) : invalid || !offer ? (
-          <Card icon={<Lock className="h-6 w-6 text-orange-500" />} title="Link not valid">
-            This offer link is not valid any more. Please contact <a className="font-medium text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.
-          </Card>
-        ) : offer.status === 'accepted' ? (
-          <Card icon={<BadgeCheck className="h-7 w-7 text-emerald-600" />} title="Offer accepted – welcome aboard!">
-            Thank you, {first}. We have recorded your acceptance{offer.respondedAt ? ` on ${longDate(offer.respondedAt)}` : ''}. Our HR team will contact you before your joining date
-            {offer.joiningDate ? ` (${longDate(offer.joiningDate)})` : ''}.
-            <LetterLink url={offer.fileUrl} />
-          </Card>
-        ) : offer.status === 'declined' ? (
-          <Card icon={<XCircle className="h-7 w-7 text-slate-500" />} title="Offer declined">
-            Thank you for letting us know, {first}. Your response has been sent to our HR team. We wish you all the best.
-          </Card>
-        ) : offer.status !== 'sent' ? (
-          <Card icon={<Lock className="h-6 w-6 text-orange-500" />} title="Offer not available">
-            This offer is being updated by our HR team. Please wait for the new email or write to {hrEmail}.
-          </Card>
-        ) : (
-          <div className="space-y-5">
-            <div className="rounded-3xl bg-gradient-to-br from-orange-500 to-amber-500 p-7 text-white shadow-lg shadow-orange-200">
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-orange-100">Offer letter{offer.number ? ` · ${offer.number}` : ''}</p>
-              <h1 className="mt-2 text-2xl font-bold sm:text-3xl">Congratulations, {first}!</h1>
-              <p className="mt-2 text-sm text-orange-50 sm:text-base">
-                We are pleased to offer you the position of <b>{offer.designation || 'the role discussed'}</b> at Upskillab
-                {offer.joiningDate ? <>, joining on <b>{longDate(offer.joiningDate)}</b></> : null}. Please read your offer letter and let us know your decision.
-              </p>
-            </div>
+  if (loading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#f7f5f2]">
+        <Loader2 className="h-8 w-8 animate-spin text-orange-500" />
+        <p className="text-sm text-slate-500">Loading your offer letter…</p>
+      </div>
+    );
+  }
 
+  /* -------- final / unavailable states -------- */
+
+  if (invalid || !offer) {
+    return (
+      <StatusPage hrEmail={hrEmail} eyebrow="Offer letter" heroTitle="Your offer letter" icon={<Lock className="h-7 w-7 text-orange-500" />} title="Link not valid">
+        This offer link is not valid any more. Please contact <a className="font-semibold text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.
+      </StatusPage>
+    );
+  }
+
+  if (offer.status === 'accepted') {
+    return (
+      <StatusPage
+        hrEmail={hrEmail}
+        eyebrow={`Offer letter${offer.number ? ` · ${offer.number}` : ''}`}
+        heroTitle={<>Welcome to the team, {first}!</>}
+        icon={<BadgeCheck className="h-8 w-8 text-emerald-600" />}
+        tone="success"
+        title="Offer accepted"
+      >
+        Thank you, {first}. We have recorded your acceptance{offer.respondedAt ? ` on ${longDate(offer.respondedAt)}` : ''}. Our HR team will contact you before your joining
+        date{offer.joiningDate ? ` (${longDate(offer.joiningDate)})` : ''} with the next steps.
+        <OfferFacts offer={offer} />
+        <LetterLink url={offer.fileUrl} />
+      </StatusPage>
+    );
+  }
+
+  if (offer.status === 'declined') {
+    return (
+      <StatusPage
+        hrEmail={hrEmail}
+        eyebrow={`Offer letter${offer.number ? ` · ${offer.number}` : ''}`}
+        heroTitle="Thank you for your response"
+        icon={<XCircle className="h-8 w-8 text-slate-500" />}
+        title="Offer declined"
+      >
+        Thank you for letting us know, {first}. Your response has been sent to our HR team. We wish you all the best for the future.
+      </StatusPage>
+    );
+  }
+
+  if (offer.status !== 'sent') {
+    return (
+      <StatusPage hrEmail={hrEmail} eyebrow="Offer letter" heroTitle="Your offer letter" icon={<Lock className="h-7 w-7 text-orange-500" />} title="Offer not available">
+        This offer is being updated by our HR team. Please wait for the new email or write to{' '}
+        <a className="font-semibold text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.
+      </StatusPage>
+    );
+  }
+
+  /* -------- open offer: read + respond -------- */
+
+  const stepNow = declining ? 2 : 1;
+
+  return (
+    <PortalShell
+      hrEmail={hrEmail}
+      badge="Secure offer portal"
+      hero={{
+        eyebrow: `People & Culture · Offer letter${offer.number ? ` · ${offer.number}` : ''}`,
+        title: <>Congratulations, {first}!</>,
+        text: (
+          <>
+            We are pleased to offer you the position of <b className="text-white">{offer.designation || 'the role discussed'}</b> at Upskillab. Please read your offer letter and let us know your
+            decision.
+          </>
+        ),
+        extra: (
+          <div className="mt-5 flex flex-wrap gap-2 text-xs">
+            {offer.designation && (
+              <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5">
+                <BriefcaseBusiness className="mr-1 inline h-3.5 w-3.5" />
+                {offer.designation}
+              </span>
+            )}
+            {offer.joiningDate && (
+              <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5">
+                <CalendarDays className="mr-1 inline h-3.5 w-3.5" />
+                Joining on <strong>{longDate(offer.joiningDate)}</strong>
+              </span>
+            )}
+          </div>
+        ),
+      }}
+    >
+      <div className="grid items-start gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+        {/* Summary + steps */}
+        <aside className={cn(card, 'p-5 lg:sticky lg:top-4')}>
+          <p className="text-[13px] font-bold text-slate-800">Your offer</p>
+          <OfferFacts offer={offer} compact />
+          <ol className="mt-4 border-t border-[#efe9e3] pt-3">
+            {[
+              { n: 1, title: 'Read your offer letter', desc: 'Open or download the PDF' },
+              { n: 2, title: 'Give your decision', desc: 'Accept, or decline with a reason' },
+            ].map((s) => {
+              const active = stepNow === s.n;
+              const done = stepNow > s.n;
+              return (
+                <li key={s.n} className={cn('flex items-start gap-3 py-2.5 text-[13px]', active ? 'font-bold text-orange-600' : done ? 'text-emerald-600' : 'text-slate-400')}>
+                  <span
+                    className={cn(
+                      'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border bg-white text-xs font-bold',
+                      active && 'border-orange-300 bg-orange-50 text-orange-600',
+                      done && 'border-emerald-200 bg-emerald-50 text-emerald-600',
+                      !active && !done && 'border-[#e6dfd8] text-slate-400',
+                    )}
+                  >
+                    {done ? '✓' : s.n}
+                  </span>
+                  <span className="leading-tight">
+                    <span className="block">{s.title}</span>
+                    <span className="block text-[11px] font-normal text-slate-400">{s.desc}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="mt-3 rounded-xl bg-orange-50 p-3.5 text-xs text-slate-600">
+            <strong className="mb-1 block text-orange-800">Questions about the offer?</strong>
+            Our HR team is happy to help before you decide.
+            <a href={`mailto:${hrEmail}`} className="mt-2 flex items-center gap-1.5 font-semibold text-orange-700 hover:underline">
+              <Mail className="h-3.5 w-3.5" /> {hrEmail}
+            </a>
+          </div>
+        </aside>
+
+        {/* Letter + decision */}
+        <section className={cn(card, 'min-w-0 p-5 sm:p-7 md:p-8')}>
+          <p className={kicker}>Step 01 · Read your offer</p>
+          <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[25px] font-bold leading-tight text-slate-900">Your offer letter</h2>
+              <p className="mt-1 text-sm text-slate-500">Please read the full letter, including the terms, before you respond.</p>
+            </div>
             {offer.fileUrl && (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                  <p className="flex items-center gap-2 text-sm font-semibold text-slate-800"><FileText className="h-4 w-4 text-orange-500" /> Your offer letter</p>
-                  <a href={offer.fileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 hover:underline"><Download className="h-3.5 w-3.5" /> Download PDF</a>
+              <a
+                href={offer.fileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#f3efeb] px-4 py-2.5 text-[13px] font-bold text-slate-600 hover:bg-[#ebe5df]"
+              >
+                <Download className="h-4 w-4" /> Download PDF
+              </a>
+            )}
+          </div>
+
+          {offer.fileUrl ? (
+            <div className="mt-5 overflow-hidden rounded-2xl border border-[#efe9e3] bg-[#fdfbf9]">
+              <object data={offer.fileUrl} type="application/pdf" className="h-[65vh] w-full">
+                <div className="flex flex-col items-center gap-2 p-10 text-center text-sm text-slate-500">
+                  <FileText className="h-8 w-8 text-orange-400" />
+                  Your browser cannot show the PDF here.
+                  <a href={offer.fileUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-orange-600 underline">
+                    Open the offer letter
+                  </a>
                 </div>
-                <object data={offer.fileUrl} type="application/pdf" className="h-[70vh] w-full">
-                  <p className="p-6 text-center text-sm text-slate-500">
-                    Your browser cannot show the PDF here. <a href={offer.fileUrl} target="_blank" rel="noopener noreferrer" className="text-orange-600 underline">Open the offer letter</a>.
-                  </p>
-                </object>
+              </object>
+            </div>
+          ) : (
+            <div className="mt-5 rounded-xl border border-orange-100 bg-orange-50/60 p-4 text-[13px] text-slate-600">
+              The offer letter file is not attached to this link. Please check the PDF in your email, or write to {hrEmail}.
+            </div>
+          )}
+
+          <div className="mt-8 border-t border-[#efe9e3] pt-6">
+            <p className={kicker}>Step 02 · Your decision</p>
+            <h2 className="mt-1 text-[22px] font-bold leading-tight text-slate-900">{declining ? 'Decline the offer' : 'Do you accept this offer?'}</h2>
+            <p className="mb-5 mt-1 text-sm text-slate-500">
+              {declining
+                ? 'We’re sorry to see you go. A short reason helps our HR team.'
+                : 'Your response goes straight to our HR team. You can only respond once.'}
+            </p>
+
+            {!declining ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Button
+                  onClick={() => respond(true)}
+                  disabled={!!busy}
+                  className="h-14 rounded-[12px] bg-[#f86306] text-base font-bold text-white shadow-[0_6px_15px_rgba(248,99,6,0.3)] hover:bg-[#e05705]"
+                >
+                  {busy === 'yes' ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <ThumbsUp className="mr-2 h-5 w-5" />} Yes, I accept the offer
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => setDeclining(true)}
+                  disabled={!!busy}
+                  className="h-14 rounded-[12px] bg-[#f3efeb] text-base font-bold text-slate-600 hover:bg-[#ebe5df]"
+                >
+                  <ThumbsDown className="mr-2 h-5 w-5" /> No, I decline
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <label className="text-[13px] font-semibold text-slate-700">
+                  Reason for declining <span className="text-rose-500">*</span>
+                </label>
+                <Textarea
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value.slice(0, 1000))}
+                  rows={4}
+                  placeholder="For example: accepted another offer, location, compensation…"
+                  className="rounded-[10px] border-[#e3ddd6] focus-visible:border-orange-400 focus-visible:ring-2 focus-visible:ring-orange-500/15 focus-visible:ring-offset-0"
+                />
+                <p className="text-right text-[11px] text-slate-400">{reason.length}/1000</p>
+                <div className="flex flex-col-reverse justify-between gap-3 border-t border-[#efe9e3] pt-5 sm:flex-row">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setDeclining(false);
+                      setError('');
+                    }}
+                    disabled={!!busy}
+                    className="h-11 rounded-[10px] bg-[#f3efeb] px-5 text-[13px] font-bold text-slate-600 hover:bg-[#ebe5df]"
+                  >
+                    <ArrowLeft className="mr-2 h-4 w-4" /> Back
+                  </Button>
+                  <Button onClick={() => respond(false)} disabled={!!busy} className="h-11 rounded-[10px] bg-slate-900 px-6 text-[13px] font-bold text-white hover:bg-slate-800">
+                    {busy === 'no' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Submit – decline the offer
+                  </Button>
+                </div>
               </div>
             )}
-
-            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="text-sm font-semibold text-slate-800">Do you accept this offer?</p>
-              {!declining ? (
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <Button onClick={() => respond(true)} disabled={!!busy} className="h-12 flex-1 rounded-xl bg-emerald-600 text-base font-semibold text-white hover:bg-emerald-700">
-                    {busy === 'yes' ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <ThumbsUp className="mr-2 h-5 w-5" />} Yes, I accept
-                  </Button>
-                  <Button variant="outline" onClick={() => setDeclining(true)} disabled={!!busy} className="h-12 flex-1 rounded-xl border-2 text-base font-semibold">
-                    <ThumbsDown className="mr-2 h-5 w-5" /> No, I decline
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <label className="text-sm text-slate-700">Please tell us why you are declining <span className="text-red-500">*</span></label>
-                  <Textarea value={reason} onChange={(e) => setReason(e.target.value.slice(0, 1000))} rows={4} placeholder="Your reason" className="rounded-xl" />
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <Button onClick={() => respond(false)} disabled={!!busy} className="h-11 rounded-xl bg-slate-900 text-white hover:bg-slate-800">
-                      {busy === 'no' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Submit – decline the offer
-                    </Button>
-                    <Button variant="ghost" onClick={() => { setDeclining(false); setError(''); }} disabled={!!busy}>Back</Button>
-                  </div>
-                </div>
-              )}
-              {error && <p className="text-sm text-red-600">{error}</p>}
-            </div>
+            {error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
           </div>
-        )}
-      </main>
-    </div>
+        </section>
+      </div>
+    </PortalShell>
   );
 }
 
-function Card({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+/** Centered result card on the hero overlap (accepted / declined / invalid). */
+function StatusPage({
+  hrEmail,
+  eyebrow,
+  heroTitle,
+  icon,
+  title,
+  tone,
+  children,
+}: {
+  hrEmail: string;
+  eyebrow: string;
+  heroTitle: React.ReactNode;
+  icon: React.ReactNode;
+  title: string;
+  tone?: 'success';
+  children: React.ReactNode;
+}) {
   return (
-    <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-orange-50">{icon}</div>
-      <h1 className="mt-4 text-2xl font-bold text-slate-800">{title}</h1>
-      <div className="mt-2 text-sm leading-relaxed text-slate-500">{children}</div>
-    </div>
+    <PortalShell hrEmail={hrEmail} badge="Secure offer portal" hero={{ eyebrow: `People & Culture · ${eyebrow}`, title: heroTitle }}>
+      <div className={cn(card, 'mx-auto max-w-2xl px-6 py-12 text-center md:px-12')}>
+        <div className={cn('mx-auto flex h-16 w-16 items-center justify-center rounded-full', tone === 'success' ? 'bg-emerald-50' : 'bg-orange-50')}>{icon}</div>
+        <p className={cn(kicker, 'mt-5', tone === 'success' && 'text-emerald-600')}>{tone === 'success' ? 'Response recorded' : 'Offer letter'}</p>
+        <h1 className="mt-1 text-[25px] font-bold text-slate-900">{title}</h1>
+        <div className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-slate-500">{children}</div>
+      </div>
+    </PortalShell>
+  );
+}
+
+function OfferFacts({ offer, compact }: { offer: Offer; compact?: boolean }) {
+  const facts: [React.ReactNode, string, string | undefined][] = [
+    [<BriefcaseBusiness key="d" className="h-4 w-4" />, 'Position', offer.designation],
+    [<CalendarDays key="j" className="h-4 w-4" />, 'Joining date', offer.joiningDate ? longDate(offer.joiningDate) : undefined],
+    [<Hash key="n" className="h-4 w-4" />, 'Offer no.', offer.number],
+  ];
+  const shown = facts.filter(([, , v]) => !!v);
+  if (!shown.length) return null;
+  return (
+    <dl className={cn(compact ? 'mt-3 space-y-3' : 'mx-auto mt-6 grid max-w-md gap-3 rounded-xl border border-[#efe9e3] bg-[#fdfbf9] p-4 text-left sm:grid-cols-2')}>
+      {shown.map(([icon, label, value]) => (
+        <div key={label} className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-100/70 text-orange-600">{icon}</span>
+          <span className="min-w-0">
+            <dt className="text-[11px] text-slate-400">{label}</dt>
+            <dd className="truncate text-[13px] font-semibold text-slate-800" title={value}>{value}</dd>
+          </span>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 function LetterLink({ url }: { url?: string }) {
   if (!url) return null;
   return (
-    <p className="mt-4">
-      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-orange-600 hover:underline"><Download className="h-4 w-4" /> Download your offer letter</a>
+    <p className="mt-5">
+      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#f3efeb] px-4 py-2.5 text-[13px] font-bold text-slate-600 hover:bg-[#ebe5df]">
+        <Download className="h-4 w-4" /> Download your offer letter
+      </a>
     </p>
   );
 }

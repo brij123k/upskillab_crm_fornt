@@ -208,7 +208,7 @@ function TemplateDialog({ template, onClose, onSaved }: { template: any; onClose
 
             <div className="rounded-lg border border-slate-200 p-3">
               <div className="flex items-center justify-between">
-                <div><p className="text-sm font-medium text-slate-800">Own salary split</p><p className="text-[11px] text-slate-500">Off = company salary rules (% of CTC)</p></div>
+                <div><p className="text-sm font-medium text-slate-800">Own salary split</p><p className="text-[11px] text-slate-500">Off = company salary rules (% of gross salary)</p></div>
                 <Switch
                   checked={ownSplit}
                   onCheckedChange={(v) => {

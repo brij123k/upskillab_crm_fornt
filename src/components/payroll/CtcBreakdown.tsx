@@ -13,7 +13,12 @@ export interface BreakupLine {
   monthly: number;
   annual: number;
   note?: string;
+  /** Employer contribution that is part of the CTC (employer PF). */
+  inCtc?: boolean;
 }
+
+/** pf = PF on actual Basic · pf_capped = PF on the capped Basic · tds = no PF, TDS instead · none */
+export type PfCategory = 'pf' | 'pf_capped' | 'tds' | 'none';
 
 export interface SalaryBreakup {
   annualCtc: number;
@@ -31,6 +36,16 @@ export interface SalaryBreakup {
   esiApplicable: boolean;
   ptState: string | null;
   rulesVersion: number;
+  pfWageMonthly?: number;
+  tdsAuto?: boolean;
+  /** Set by the server from the resulting Basic (structures made before this have none). */
+  pfCategory?: PfCategory;
+  employerPfInCtc?: boolean;
+  tdsBasis?: 'basic' | 'gross';
+  basicMonthly?: number;
+  totalCtcMonthly?: number;
+  totalCtcAnnual?: number;
+  categoryNote?: string;
   /** % split used for this preview (template / company / custom). */
   components?: SalaryComponent[];
   componentsCustomized?: boolean;
@@ -159,40 +174,47 @@ export function useCtcPreview(input: SalaryInput | null) {
   return { data, loading, error };
 }
 
-function Section({ title, lines, total, totalLabel, tone }: { title: string; lines: BreakupLine[]; total?: [number, number]; totalLabel?: string; tone?: 'red' | 'muted' }) {
+const CATEGORY_LABEL: Record<PfCategory, { label: string; cls: string }> = {
+  pf: { label: 'PF on actual Basic', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+  pf_capped: { label: 'PF capped Basic', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
+  tds: { label: 'No PF · TDS on Basic', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  none: { label: 'No PF', cls: 'bg-slate-50 text-slate-600 border-slate-200' },
+};
+
+type Tone = 'red' | 'muted' | 'bold' | 'green' | 'total';
+
+function Row({ name, note, percent, monthly, annual, tone }: { name: string; note?: string; percent?: string; monthly: number; annual: number; tone?: Tone }) {
+  const num = cn(
+    'px-3 py-2 text-right tabular-nums',
+    tone === 'red' && 'text-red-600',
+    tone === 'muted' && 'text-slate-500',
+    tone === 'green' && 'text-emerald-800',
+  );
   return (
-    <>
-      <tr className="bg-slate-50">
-        <th colSpan={3} className="px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</th>
-      </tr>
-      {lines.length === 0 && (
-        <tr>
-          <td colSpan={3} className="px-3 py-1.5 text-xs text-slate-400">None</td>
-        </tr>
+    <tr
+      className={cn(
+        'border-b border-slate-100',
+        (tone === 'bold' || tone === 'total') && 'font-semibold text-slate-900',
+        tone === 'total' && 'bg-orange-50/60',
+        tone === 'green' && 'bg-emerald-50 font-bold',
       )}
-      {lines.map((l) => (
-        <tr key={l.key} className="border-b border-slate-100">
-          <td className="px-3 py-1.5">
-            <span className="text-slate-700">{l.name}</span>
-            {l.percent !== undefined && <span className="ml-1.5 text-[11px] text-slate-400">{l.percent}%</span>}
-            {l.note && <p className="text-[11px] text-slate-400">{l.note}</p>}
-          </td>
-          <td className={cn('px-3 py-1.5 text-right tabular-nums', tone === 'red' && 'text-red-600', tone === 'muted' && 'text-slate-500')}>{inr(l.monthly)}</td>
-          <td className={cn('px-3 py-1.5 text-right tabular-nums', tone === 'red' && 'text-red-600', tone === 'muted' && 'text-slate-500')}>{inr(l.annual)}</td>
-        </tr>
-      ))}
-      {total && (
-        <tr className="border-b border-slate-200 font-semibold">
-          <td className="px-3 py-1.5 text-slate-800">{totalLabel}</td>
-          <td className={cn('px-3 py-1.5 text-right tabular-nums', tone === 'red' && 'text-red-600')}>{inr(total[0])}</td>
-          <td className={cn('px-3 py-1.5 text-right tabular-nums', tone === 'red' && 'text-red-600')}>{inr(total[1])}</td>
-        </tr>
-      )}
-    </>
+    >
+      <td className="px-3 py-2">
+        <span className={cn(tone === 'green' ? 'text-emerald-800' : tone === 'red' ? 'text-slate-700' : '')}>{name}</span>
+        {percent && <span className="ml-1.5 text-[11px] font-normal text-slate-400">({percent})</span>}
+        {note && <p className="text-[11px] font-normal text-slate-400">{note}</p>}
+      </td>
+      <td className={num}>{tone === 'red' ? `− ${inr(monthly)}` : inr(monthly)}</td>
+      <td className={num}>{tone === 'red' ? `− ${inr(annual)}` : inr(annual)}</td>
+    </tr>
   );
 }
 
-/** CTC breakup table: earnings (% of CTC) → deductions → net pay, plus employer contributions. */
+/**
+ * CTC breakup: components (% of gross) → Gross → Employer PF → Total CTC →
+ * Employee PF / TDS / other deductions → Net take-home. Every amount comes
+ * from the server (payroll-calc) – nothing is calculated here.
+ */
 export function CtcBreakdownTable({ breakup, loading, compact }: { breakup: SalaryBreakup | null; loading?: boolean; compact?: boolean }) {
   if (!breakup) {
     return (
@@ -201,51 +223,82 @@ export function CtcBreakdownTable({ breakup, loading, compact }: { breakup: Sala
       </div>
     );
   }
+  const inCtc = breakup.employerPfInCtc === true;
+  const ctcEmployer = breakup.employerContributions.filter((c) => inCtc && c.inCtc);
+  const otherEmployer = breakup.employerContributions.filter((c) => !(inCtc && c.inCtc));
+  const totalCtcMonthly = breakup.totalCtcMonthly ?? breakup.monthlyCtc;
+  const totalCtcAnnual = breakup.totalCtcAnnual ?? totalCtcMonthly * 12;
+  const category = breakup.pfCategory ? CATEGORY_LABEL[breakup.pfCategory] : null;
+  const deductionName = (l: BreakupLine) => (l.key === 'pf' ? 'Employee PF Deduction' : l.name);
+
   return (
     <div className={cn('overflow-hidden rounded-xl border border-slate-200 bg-white', loading && 'opacity-60')}>
       {!compact && (
-        <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-200 bg-gradient-to-r from-orange-50 to-white">
+        <div className="grid grid-cols-1 divide-y divide-slate-100 border-b border-slate-200 bg-gradient-to-r from-orange-50 to-white sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           {[
-            ['Annual CTC', breakup.annualCtc, 'text-slate-900'],
-            ['Monthly gross', breakup.grossMonthly, 'text-slate-900'],
-            ['Monthly take-home', breakup.netMonthly, 'text-emerald-700'],
+            ['Annual CTC', breakup.annualCtc, 'text-emerald-700 text-xl'],
+            ['Monthly CTC', breakup.monthlyCtc, 'text-slate-900 text-lg'],
+            ['Monthly take-home', breakup.netMonthly, 'text-slate-900 text-lg'],
           ].map(([l, v, c]) => (
             <div key={l as string} className="px-3 py-2.5">
               <p className="text-[11px] uppercase tracking-wide text-slate-500">{l}</p>
-              <p className={cn('text-lg font-bold tabular-nums', c as string)}>{inr(v as number)}</p>
+              <p className={cn('font-bold tabular-nums', c as string)}>{inr(v as number)}</p>
             </div>
           ))}
+        </div>
+      )}
+      {(category || breakup.categoryNote) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
+          {category && <span className={cn('rounded-full border px-2 py-0.5 text-[11px] font-semibold', category.cls)}>{category.label}</span>}
+          {breakup.categoryNote && <span>{breakup.categoryNote}</span>}
         </div>
       )}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[420px] text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wide text-slate-500">
-              <th className="px-3 py-2 text-left font-semibold">Component</th>
+              <th className="px-3 py-2 text-left font-semibold">Salary component</th>
               <th className="px-3 py-2 text-right font-semibold">Monthly</th>
               <th className="px-3 py-2 text-right font-semibold">Annual</th>
             </tr>
           </thead>
           <tbody>
-            <Section title="Earnings (% of CTC)" lines={breakup.earnings} total={[breakup.grossMonthly, breakup.grossAnnual]} totalLabel="Total gross salary" />
-            <Section title="Deductions" lines={breakup.deductions} total={[breakup.totalDeductionsMonthly, breakup.totalDeductionsAnnual]} totalLabel="Total deductions" tone="red" />
-            <tr className="bg-emerald-50 font-bold">
-              <td className="px-3 py-2 text-emerald-800">Net take-home</td>
-              <td className="px-3 py-2 text-right tabular-nums text-emerald-800">{inr(breakup.netMonthly)}</td>
-              <td className="px-3 py-2 text-right tabular-nums text-emerald-800">{inr(breakup.netAnnual)}</td>
-            </tr>
-            {breakup.employerContributions.length > 0 && (
-              <Section title="Employer contributions (paid by company, not deducted)" lines={breakup.employerContributions} tone="muted" />
+            {breakup.earnings.map((l) => (
+              <Row key={l.key} name={l.name} note={l.note} percent={l.percent !== undefined ? `${l.percent}%` : undefined} monthly={l.monthly} annual={l.annual} />
+            ))}
+            <Row name="Gross Salary" monthly={breakup.grossMonthly} annual={breakup.grossAnnual} tone="bold" />
+            {ctcEmployer.map((l) => (
+              <Row key={l.key} name={l.name} note={l.note} monthly={l.monthly} annual={l.annual} />
+            ))}
+            {inCtc && <Row name="Total CTC" monthly={totalCtcMonthly} annual={totalCtcAnnual} tone="total" />}
+            {breakup.deductions.map((l) => (
+              <Row key={l.key} name={deductionName(l)} note={l.note} monthly={l.monthly} annual={l.annual} tone="red" />
+            ))}
+            {breakup.deductions.length > 1 && (
+              <Row name="Total deductions" monthly={breakup.totalDeductionsMonthly} annual={breakup.totalDeductionsAnnual} tone="red" />
+            )}
+            <Row name="Net Take-home" monthly={breakup.netMonthly} annual={breakup.netAnnual} tone="green" />
+            {otherEmployer.length > 0 && (
+              <>
+                <tr className="bg-slate-50">
+                  <th colSpan={3} className="px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Employer contributions {inCtc ? 'paid on top of the CTC' : '(paid by company, not deducted)'}
+                  </th>
+                </tr>
+                {otherEmployer.map((l) => (
+                  <Row key={l.key} name={l.name} note={l.note} monthly={l.monthly} annual={l.annual} tone="muted" />
+                ))}
+              </>
             )}
           </tbody>
         </table>
       </div>
       <p className="border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-400">
         Rules v{breakup.rulesVersion}
+        {inCtc ? ' · Components are % of gross · Employer PF included in CTC' : ' · Components are % of CTC'}
         {/* Professional Tax – hidden for now
         {breakup.ptState ? ` · PT: ${breakup.ptState}` : ' · No PT rule for this state'}
         */}
-        {!breakup.pfApplicable && ' · PF not applied'}
         {breakup.esiApplicable ? ' · ESI applies' : ' · ESI not applicable'}
       </p>
     </div>

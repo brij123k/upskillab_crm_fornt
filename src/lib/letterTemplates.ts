@@ -83,8 +83,10 @@ export interface OfferLetterInput {
   respondBy?: string;
   salary?: {
     earnings?: { name: string; monthly: number; annual: number }[];
-    employerContributions?: { name: string; monthly: number; annual: number }[];
+    employerContributions?: { name: string; monthly: number; annual: number; inCtc?: boolean }[];
     deductions?: { name: string; monthly: number; annual: number }[];
+    /** Employer PF is part of the CTC: only those employer rows belong in the CTC table. */
+    employerPfInCtc?: boolean;
     grossMonthly?: number;
     netMonthly?: number;
   } | null;
@@ -215,7 +217,9 @@ ${empSign(e.name)}
 
   /* Annexure 1 */
   const earnings = d.salary?.earnings || [];
-  const employer = d.salary?.employerContributions || [];
+  // Rows of the CTC table must add up to the CTC: with employer PF inside the
+  // CTC only those employer rows are listed (employer ESI is on top of it).
+  const employer = (d.salary?.employerContributions || []).filter((l) => !d.salary?.employerPfInCtc || l.inCtc);
   const earnRows = earnings.length
     ? earnings.map((l) => `<tr><td>${esc(String(l.name).toUpperCase())}</td><td class="n">${esc(amount(l.annual))}</td></tr>`).join('')
     : `<tr><td>FIXED SALARY</td><td class="n">${esc(amount(fixed))}</td></tr>`;

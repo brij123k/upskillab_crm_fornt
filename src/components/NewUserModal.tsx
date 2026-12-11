@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,9 +12,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { Copy, Loader2, RefreshCw, UserPlus } from 'lucide-react';
+import { Loader2, UserPlus } from 'lucide-react';
 import { RoleType } from '@/types/user';
-import { toast } from 'sonner';
 
 interface NewUserModalProps {
   roles: RoleType[];
@@ -31,30 +30,14 @@ export function NewUserModal({ roles, loadingRoles, onSubmit, trigger }: NewUser
     name: '',
     email: '',
     number: '',
-    password: '',
     role: ''
   });
-
-  // Auto-generate password
-  useEffect(() => {
-    if (form.name && form.number) {
-      const firstName = form.name.split(' ')[0] || '';
-      const firstFourDigits = form.number.slice(0, 4);
-      const generatedPassword = `${firstName}@${firstFourDigits}`;
-      setForm(prev => ({ ...prev, password: generatedPassword }));
-    }
-  }, [form.name, form.number]);
-
-  const copyPasswordToClipboard = () => {
-    navigator.clipboard.writeText(form.password);
-    toast.success("Password Copied")
-  };
 
   const handleSubmit = async () => {
     setAddingUser(true);
     try {
       await onSubmit(form);
-      setForm({ name: '', email: '', number: '', password: '', role: '' });
+      setForm({ name: '', email: '', number: '', role: '' });
       setOpen(false);
     } finally {
       setAddingUser(false);
@@ -137,49 +120,10 @@ export function NewUserModal({ roles, loadingRoles, onSubmit, trigger }: NewUser
             </SelectContent>
           </Select>
         </div>
-        <div className="grid gap-2">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="password">Generated Password</Label>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={copyPasswordToClipboard}
-              disabled={addingUser}
-            >
-              <Copy className="w-3 h-3 mr-1" />
-              Copy
-            </Button>
-          </div>
-          <div className="flex gap-2">
-            <Input
-              id="password"
-              type="text"
-              value={form.password}
-              onChange={(e) => setForm({...form, password: e.target.value})}
-              placeholder="Auto-generated password"
-              disabled={addingUser}
-            />
-            {/* <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                const firstName = form.name.split(' ')[0] || '';
-                const firstFourDigits = form.number.slice(0, 4);
-                setForm(prev => ({
-                  ...prev,
-                  password: `${firstName}@${firstFourDigits}`
-                }));
-              }}
-              disabled={addingUser}
-            >
-              <RefreshCw className="w-4 h-4" />
-            </Button> */}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Password is auto-generated from name and phone number
-          </p>
-        </div>
+        <p className="rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-800">
+          No password is set now and no email is sent. Send the onboarding link next; on joining day HR activates the
+          account and emails the CRM login (password: first name + @ + first 4 digits of the phone number).
+        </p>
       </div>
     </div>
     

@@ -202,13 +202,6 @@ type LeaveBalance = {
   updatedAt: string;
 };
 
-type SeniorOption = {
-  _id: string;
-  name: string;
-  email: string;
-  employeeId?: number;
-};
-
 type LeaveFilters = {
   status?: string;
   leaveType?: string;
@@ -286,7 +279,6 @@ export function EmployeeAttendanceLeavePage() {
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [leaves, setLeaves] = useState<LeaveRecord[]>([]);
   const [leaveBalance, setLeaveBalance] = useState<LeaveBalance | null>(null);
-  const [seniors, setSeniors] = useState<SeniorOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -315,7 +307,6 @@ export function EmployeeAttendanceLeavePage() {
     leaveFrom: '',
     leaveTo: '',
     reason: '',
-    reportToUserId: '',
   });
 
   const currentYear = currentDate.getFullYear();
@@ -372,24 +363,12 @@ export function EmployeeAttendanceLeavePage() {
     }
   };
 
-  // Fetch seniors
-  const fetchSeniors = async () => {
-    try {
-      const response = await getDataHandlerWithToken(ApiConfig.getMySeniors, null, null, true);
-      const data = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
-      setSeniors(data);
-    } catch (error) {
-      console.error('Failed to fetch seniors:', error);
-    }
-  };
-
   const fetchAllData = async () => {
     setRefreshing(true);
     await Promise.all([
       fetchAttendance(),
       fetchLeaves(),
       fetchLeaveBalance(),
-      fetchSeniors(),
     ]);
     setRefreshing(false);
   };
@@ -583,7 +562,7 @@ export function EmployeeAttendanceLeavePage() {
   };
 
   const handleCreateLeave = async () => {
-    if (!form.subject || !form.leaveFrom || !form.reason || !form.reportToUserId) {
+    if (!form.subject || !form.leaveFrom || !form.reason) {
       toast.error('Please fill all required fields');
       return;
     }
@@ -609,7 +588,6 @@ export function EmployeeAttendanceLeavePage() {
       leaveFrom: form.leaveFrom,
       leaveTo: form.leaveTo || form.leaveFrom,
       reason: form.reason,
-      reportToUserId: form.reportToUserId,
     };
 
     setSaving(true);
@@ -622,7 +600,6 @@ export function EmployeeAttendanceLeavePage() {
         leaveFrom: '',
         leaveTo: '',
         reason: '',
-        reportToUserId: seniors[0]?._id || '',
       });
       await Promise.all([fetchLeaves(), fetchLeaveBalance(), fetchAttendance()]);
     } catch (error: any) {
@@ -664,16 +641,6 @@ export function EmployeeAttendanceLeavePage() {
       totalLeaves: leaves.length,
     };
   }, [leaves, leaveBalance]);
-
-  const approverOptions = useMemo(() => {
-    return seniors
-      .map((senior) => ({
-        value: senior._id,
-        label: `${senior.name}${senior.employeeId ? ` (${senior.employeeId})` : ''}`,
-        disabled: senior._id === currentUserId,
-      }))
-      .filter((item) => item.value);
-  }, [seniors, currentUserId]);
 
   const leaveTypeOptions = useMemo(() => {
     return [
@@ -1377,13 +1344,6 @@ export function EmployeeAttendanceLeavePage() {
     );
   };
 
-  // Set default approver
-  useEffect(() => {
-    if (!form.reportToUserId && approverOptions.length) {
-      setForm((prev) => ({ ...prev, reportToUserId: approverOptions[0].value }));
-    }
-  }, [approverOptions]);
-
   if (loading && !attendance.length) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
@@ -1514,24 +1474,9 @@ export function EmployeeAttendanceLeavePage() {
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Report To *</Label>
-                  <Select
-                    value={form.reportToUserId}
-                    onValueChange={(value) => setForm((prev) => ({ ...prev, reportToUserId: value }))}
-                  >
-                    <SelectTrigger className="h-9 text-sm">
-                      <SelectValue placeholder="Select approver" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {approverOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value} disabled={option.disabled} className="text-sm">
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <p className="rounded-md border border-orange-200 bg-orange-50 px-2.5 py-2 text-[11px] leading-snug text-orange-800">
+                  Your request goes straight to the admins for approval. Your seniors can also see it.
+                </p>
 
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium">Reason *</Label>
