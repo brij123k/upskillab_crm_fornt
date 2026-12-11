@@ -89,8 +89,125 @@ export interface OfferLetterInput {
     employerPfInCtc?: boolean;
     grossMonthly?: number;
     netMonthly?: number;
+    /** Full breakup from the server (payroll-calc) – used for Annexure I. */
+    breakup?: AnnexureBreakup | null;
   } | null;
   signatory: Signatory;
+}
+
+/* ------------------------------------------------------------------ */
+/* Annexure I – compensation details (offer letter + printout)         */
+/* ------------------------------------------------------------------ */
+
+export interface AnnexureLine {
+  key?: string;
+  name: string;
+  percent?: number;
+  monthly: number;
+  annual: number;
+  note?: string;
+  inCtc?: boolean;
+}
+
+/** The salary breakup as returned by the server. Nothing is calculated here. */
+export interface AnnexureBreakup {
+  annualCtc: number;
+  monthlyCtc: number;
+  earnings: AnnexureLine[];
+  grossMonthly: number;
+  grossAnnual: number;
+  deductions: AnnexureLine[];
+  totalDeductionsMonthly: number;
+  totalDeductionsAnnual: number;
+  netMonthly: number;
+  netAnnual: number;
+  employerContributions: AnnexureLine[];
+  employerPfInCtc?: boolean;
+  totalCtcMonthly?: number;
+  totalCtcAnnual?: number;
+  categoryNote?: string;
+}
+
+export interface AnnexureInput {
+  employee: EmployeeLetterData;
+  designation?: string;
+  joiningDate?: string | null;
+  annualCtc: number;
+  variablePay?: number;
+  breakup?: AnnexureBreakup | null;
+  /** Salary structure effective date (printout). */
+  effectiveFrom?: string | null;
+  /** Printout only: letter date / reference shown at the top. */
+  date?: string;
+  number?: string;
+  /** Text block under the table (e.g. variable pay terms). */
+  extraHtml?: string;
+  signature: 'employee' | 'company' | 'both';
+  signatory?: Signatory;
+}
+
+/** Annexure I page: employee facts + CTC breakup (monthly and annual) in the CTC order. */
+export function compensationAnnexureHtml(d: AnnexureInput): string {
+  const e = d.employee;
+  const b = d.breakup || null;
+  const variable = Math.max(0, Number(d.variablePay) || 0);
+  const fixed = Math.max(0, d.annualCtc - variable);
+  const rupees = (n?: number | null) => `₹${amount(n)}`;
+  const row = (name: string, m: number, a: number, opts: { cls?: string; minus?: boolean } = {}) =>
+    `<tr${opts.cls ? ` class="${opts.cls}"` : ''}><td>${name}</td><td class="n">${opts.minus ? '− ' : ''}${esc(rupees(m))}</td><td class="n">${opts.minus ? '− ' : ''}${esc(rupees(a))}</td></tr>`;
+
+  const facts = [
+    ['Name', `<b>${esc(e.name)}</b>`],
+    ['Designation', esc(d.designation || e.designation || '—')],
+    e.department ? ['Department', esc(e.department)] : null,
+    ['Date of Joining', esc(longDate(d.joiningDate || e.dateOfJoining) || '—')],
+    d.effectiveFrom ? ['Salary effective from', esc(longDate(d.effectiveFrom))] : null,
+    ['Annual Cost to Company (CTC)', `<b>${esc(rupees(d.annualCtc))}</b>`],
+    b ? ['Monthly CTC', esc(rupees(b.monthlyCtc))] : null,
+    variable ? ['Fixed Compensation (per year)', esc(rupees(fixed))] : null,
+    variable ? ['Variable Compensation (per year)', esc(rupees(variable))] : null,
+    b ? ['Monthly Take-home (approx.)', esc(rupees(b.netMonthly))] : null,
+  ].filter(Boolean) as string[][];
+  const factRows = facts.map(([k, v]) => `<tr><td><b>${k}</b></td><td class="c">${v}</td></tr>`).join('');
+
+  let table: string;
+  if (b) {
+    const inCtc = !!b.employerPfInCtc;
+    const ctcEmployer = (b.employerContributions || []).filter((l) => inCtc && l.inCtc);
+    const otherEmployer = (b.employerContributions || []).filter((l) => !(inCtc && l.inCtc));
+    const totalCtcM = b.totalCtcMonthly ?? b.monthlyCtc;
+    const totalCtcA = b.totalCtcAnnual ?? totalCtcM * 12;
+    const body = [
+      ...b.earnings.map((l) => row(esc(l.name), l.monthly, l.annual)),
+      row('<b>Gross Salary</b>', b.grossMonthly, b.grossAnnual, { cls: 'total' }),
+      ...ctcEmployer.map((l) => row(esc(l.name), l.monthly, l.annual)),
+      inCtc ? row('<b>Total CTC</b>', totalCtcM, totalCtcA, { cls: 'total' }) : '',
+      ...b.deductions.map((l) => row(esc(l.key === 'pf' ? 'Employee PF Deduction' : l.name), l.monthly, l.annual, { minus: true })),
+      row('<b>Net Take-Home</b>', b.netMonthly, b.netAnnual, { cls: 'total net' }),
+      ...(otherEmployer.length
+        ? [`<tr><td colspan="3"><i>Paid by the company ${inCtc ? 'on top of the CTC' : 'in addition'}</i></td></tr>`, ...otherEmployer.map((l) => row(esc(l.name), l.monthly, l.annual))]
+        : []),
+    ].join('');
+    table = `<table class="lh-table ann-table">
+  <thead><tr><th>Salary Component</th><th class="n">Monthly</th><th class="n">Annual</th></tr></thead>
+  <tbody>${body}</tbody>
+</table>`;
+  } else {
+    table = `<table class="lh-table">
+  <thead><tr><th>Salary Component</th><th class="n">Annual</th></tr></thead>
+  <tbody><tr><td>FIXED SALARY</td><td class="n">${esc(amount(fixed))}</td></tr>
+  <tr><td>PF / TDS / OTHER DEDUCTIONS</td><td class="n c">As per Rules</td></tr></tbody>
+</table>`;
+  }
+
+  return `<div class="dense">
+${d.number ? header(d.number, d.date || todayIso()) : d.date ? `<p class="r">Date: ${esc(longDate(d.date))}</p>` : ''}
+<h3 class="ann">Annexure I – Compensation Details</h3>
+<table class="lh-table kv">${factRows}</table>
+${table}
+${d.extraHtml || ''}
+${d.signature !== 'company' ? empSign(e.name) : ''}
+</div>`;
 }
 
 const salutation = (gender?: string) => {
@@ -111,7 +228,6 @@ export function offerLetterPages(d: OfferLetterInput): string[] {
   const noticeWords = notice === 30 ? '30 (thirty) days’' : `${notice} days’`;
   const monthText = notice === 30 ? '1 (one) month’s' : `${notice} days’`;
   const variable = Math.max(0, Number(d.variablePay) || 0);
-  const fixed = Math.max(0, d.annualCtc - variable);
   const court = d.jurisdiction || d.location || 'Noida, Uttar Pradesh';
 
   const page1 = `<div class="dense">
@@ -215,52 +331,22 @@ ${empSign(e.name)}
 <p><b>Date: ____________________</b></p>
 </div>`;
 
-  /* Annexure 1 */
-  const earnings = d.salary?.earnings || [];
-  // Rows of the CTC table must add up to the CTC: with employer PF inside the
-  // CTC only those employer rows are listed (employer ESI is on top of it).
-  const employer = (d.salary?.employerContributions || []).filter((l) => !d.salary?.employerPfInCtc || l.inCtc);
-  const earnRows = earnings.length
-    ? earnings.map((l) => `<tr><td>${esc(String(l.name).toUpperCase())}</td><td class="n">${esc(amount(l.annual))}</td></tr>`).join('')
-    : `<tr><td>FIXED SALARY</td><td class="n">${esc(amount(fixed))}</td></tr>`;
-  const employerRows = employer.map((l) => `<tr><td>${esc(String(l.name).toUpperCase())} (employer part)</td><td class="n">${esc(amount(l.annual))}</td></tr>`).join('');
-  const dedNames = (d.salary?.deductions || []).map((l) => String(l.name)).filter((n) => !/insurance/i.test(n));
-  const dedRows = (dedNames.length ? dedNames : ['PF (employee part)', 'Professional Tax', 'TDS'])
-    .map((n) => `<tr><td>${esc(n.toUpperCase())}</td><td class="n c">As per Rules</td></tr>`)
-    .join('');
-  const cte = d.salary?.netMonthly ? Math.round(d.salary.netMonthly * 12) : null;
-
-  const page7 = `<div class="dense">
-<h3 class="ann">Annexure I – Compensation Details</h3>
-<table class="lh-table kv">
-  <tr><td><b>Name</b></td><td class="c"><b>${esc(mr)}${esc(e.name)}</b></td></tr>
-  <tr><td><b>Designation</b></td><td class="c"><b>${esc(d.designation)}</b></td></tr>
-  <tr><td><b>Date of Joining</b></td><td class="c"><b>${esc(longDate(d.joiningDate))}</b></td></tr>
-  <tr><td><b>Total Cost to Company (CTC)</b></td><td class="c">${esc(amount(d.annualCtc))}</td></tr>
-  <tr><td><b>Fixed Compensation</b></td><td class="c">${esc(amount(fixed))}</td></tr>
-  ${variable ? `<tr><td><b>Variable Compensation</b></td><td class="c">${esc(amount(variable))}</td></tr>` : ''}
-  ${cte ? `<tr><td><b>Total Cost to Employee (CTE, approx.)</b></td><td class="c">${esc(amount(cte))}</td></tr>` : ''}
-</table>
-<table class="lh-table">
-  <thead><tr><th><i>Component Category</i></th><th class="n"><i>Annual</i></th></tr></thead>
-  <tbody>
-    <tr><td colspan="2"><b><u>EARNINGS</u></b></td></tr>
-    ${earnRows}
-    ${employerRows}
-    <tr><td colspan="2"><b><u>DEDUCTIONS</u></b></td></tr>
-    ${dedRows}
-  </tbody>
-</table>
-<p class="muted"><i>*For House Rent Allowance, declaration and original receipts to be submitted once a year.</i></p>
-${
-  variable
+  /* Annexure 1 – the CTC breakup from the salary rules */
+  const variableHtml = variable
     ? `<h4>Variable Compensation</h4>
 <p><b>Performance Pay</b></p>
 <p class="ind">You are eligible for a performance pay of up to Rs.${esc(amount(variable))}/-, which will be paid monthly upon completion of your individual sales targets and performance numbers. The payment is subject to your being active on the company rolls on the date of announcement of the Performance Pay. The Performance Pay is subject to review and may undergo change based on the actual performance of the company and your ongoing individual performance. This allowance is payable based on the company’s Productivity/performance, and as such will be treated as productivity bonus in lieu of statutory profit bonus.</p>`
-    : ''
-}
-${empSign(e.name)}
-</div>`;
+    : '';
+  const page7 = compensationAnnexureHtml({
+    employee: e,
+    designation: d.designation,
+    joiningDate: d.joiningDate,
+    annualCtc: d.annualCtc,
+    variablePay: variable,
+    breakup: d.salary?.breakup || null,
+    extraHtml: variableHtml,
+    signature: 'employee',
+  });
 
   return [page1, page2, page3, page4, page5, page6, page7];
 }

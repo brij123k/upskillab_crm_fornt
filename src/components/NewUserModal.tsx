@@ -120,10 +120,6 @@ export function NewUserModal({ roles, loadingRoles, onSubmit, trigger }: NewUser
             </SelectContent>
           </Select>
         </div>
-        <p className="rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-800">
-          No password is set now and no email is sent. Send the onboarding link next; on joining day HR activates the
-          account and emails the CRM login (password: first name + @ + first 4 digits of the phone number).
-        </p>
       </div>
     </div>
     

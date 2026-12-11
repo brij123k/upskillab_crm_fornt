@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Eye, FileText, Files, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Eye, FileText, Files, IndianRupee, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { getUser } from '@/auth';
+import { CompensationAnnexureModal } from '@/components/letters/CompensationAnnexureModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -14,13 +16,27 @@ export function PayslipsPage() {
   const [tab, setTab] = useState('mine');
   const [view, setView] = useState<string | null>(null);
   const close = useCallback(() => setView(null), []);
+  const me = getUser();
+  const myId = me?._id || me?.id || me?.userId || null;
+  const [annexureOpen, setAnnexureOpen] = useState(false);
   useEffect(() => {
     if (access.payroll.payslips) setTab('manage');
   }, [access.payroll.payslips]);
 
   return (
     <div className="space-y-6 p-1">
-      <PageHeader icon={FileText} title="Payslips" subtitle="Monthly payslips on the Upskillab letterhead, issued after the salary is paid" />
+      <PageHeader
+        icon={FileText}
+        title="Payslips"
+        subtitle="Monthly payslips on the Upskillab letterhead, issued after the salary is paid"
+        actions={
+          myId ? (
+            <Button variant="outline" className="rounded-lg border-orange-200 text-orange-700 hover:bg-orange-50" onClick={() => setAnnexureOpen(true)}>
+              <IndianRupee className="mr-2 h-4 w-4" /> My CTC Annexure
+            </Button>
+          ) : undefined
+        }
+      />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto gap-1 rounded-xl bg-slate-100 p-1 text-black">
           {access.payroll.payslips && (
@@ -42,6 +58,7 @@ export function PayslipsPage() {
         </TabsContent>
       </Tabs>
       <PayslipDialog entryId={view} onClose={close} />
+      <CompensationAnnexureModal open={annexureOpen} onOpenChange={setAnnexureOpen} userId={myId} />
     </div>
   );
 }

@@ -68,3 +68,7 @@
 .lh-slip .net .amt { font-size: 17px; font-weight: 700; color: #15803d; }
 .lh-slip .net .words { text-align: right; max-width: 58%; }
 .lh-slip .foot { margin-top: 10px; padding-top: 6px; border-top: 1px dashed #d9d5ce; font-size: 9px; color: #8a847b; display: flex; justify-content: space-between; gap: 8px; }
+
+/* Annexure I – compensation table */
+.lh-editable table.lh-table .ann-note { font-size: 9.5px; color: #8a847b; }
+.lh-editable table.lh-table tr.net td { background: #ecfdf3; color: #065f46; }

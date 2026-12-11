@@ -96,14 +96,20 @@ export function LetterComposer({
     document.execCommand(name, false);
   };
 
+  // Each step reports its own failure so the real reason is visible.
   const generate = async () => {
     setBusy(true);
+    let step = 'building the PDF';
     try {
       const blob = await buildLetterPdf(pageEls());
+      step = 'uploading the PDF';
       const url = await uploadLetterPdf(blob, fileName);
+      step = 'saving the letter';
       await onGenerated(url, blob);
     } catch (e: any) {
-      toast.error(errMsg(e, 'Could not generate the letter'));
+      const reason = errMsg(e, e?.message === 'Network Error' ? 'the server could not be reached' : 'unknown error');
+      console.error(`Letter failed while ${step}:`, e);
+      toast.error(`Failed while ${step}: ${reason}`, { duration: 10000 });
     } finally {
       setBusy(false);
     }

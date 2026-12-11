@@ -154,7 +154,14 @@ export function OfferLetterModal({ open, onOpenChange, userId, userName, onChang
     try {
       const ref = number || (await reserveNumber('offer'));
       setNumber(ref);
-      const ctcChanged = data?.salary && Number(form.annualCtc) !== Number(data.salary.annualCtc);
+      // Annexure I follows the CTC on the letter: the approved structure's
+      // breakup, or a fresh one from the salary rules when HR typed another CTC.
+      const ctcChanged = !data?.salary || Number(form.annualCtc) !== Number(data.salary.annualCtc);
+      let salary = data?.salary || null;
+      if (ctcChanged) {
+        const breakup: any = await hrApi.post('/payroll/structures/preview', { annualCtc: Number(form.annualCtc) }).catch(() => null);
+        salary = breakup?.earnings ? { breakup, employerPfInCtc: !!breakup.employerPfInCtc } : null;
+      }
       setPages(
         offerLetterPages({
           employee: { ...data.employee, designation: form.designation },
@@ -170,8 +177,7 @@ export function OfferLetterModal({ open, onOpenChange, userId, userName, onChang
           respondBy: form.respondBy || undefined,
           variablePay: Number(form.variablePay) || 0,
           jurisdiction: form.jurisdiction.trim() || undefined,
-          // the breakup table follows the approved salary structure; skip it if HR typed another CTC
-          salary: ctcChanged ? null : data?.salary,
+          salary,
           signatory,
         }),
       );

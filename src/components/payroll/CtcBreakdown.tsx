@@ -277,7 +277,7 @@ export function CtcBreakdownTable({ breakup, loading, compact }: { breakup: Sala
             {breakup.deductions.length > 1 && (
               <Row name="Total deductions" monthly={breakup.totalDeductionsMonthly} annual={breakup.totalDeductionsAnnual} tone="red" />
             )}
-            <Row name="Net Take-home" monthly={breakup.netMonthly} annual={breakup.netAnnual} tone="green" />
+            <Row name="Net Take-Home" monthly={breakup.netMonthly} annual={breakup.netAnnual} tone="green" />
             {otherEmployer.length > 0 && (
               <>
                 <tr className="bg-slate-50">

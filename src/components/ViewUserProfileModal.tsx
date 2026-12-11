@@ -4,7 +4,9 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { UserType, PoolType } from '@/types/user';
-import { Database, User, Edit, Shield, MapPin, Landmark, GraduationCap, FileText } from 'lucide-react';
+import { useState } from 'react';
+import { Database, User, Edit, Shield, MapPin, Landmark, GraduationCap, FileText, IndianRupee } from 'lucide-react';
+import { CompensationAnnexureModal } from './letters/CompensationAnnexureModal';
 
 interface ViewUserProfileModalProps {
   open: boolean;
@@ -23,6 +25,7 @@ export function ViewUserProfileModal({
   onEditClick,
   onCreateProfileClick
 }: ViewUserProfileModalProps) {
+  const [annexureOpen, setAnnexureOpen] = useState(false);
   const getInitials = (name: string) => {
     return name.split(' ').map(n => n[0]).join('').toUpperCase();
   };
@@ -482,7 +485,11 @@ export function ViewUserProfileModal({
 
         {/* Footer */}
         <DialogFooter className="px-6 py-4 border-t border-slate-100 bg-white">
-          <div className="flex gap-3 w-full sm:w-auto">
+          <div className="flex flex-wrap gap-3 w-full sm:w-auto">
+            <Button variant="outline" onClick={() => setAnnexureOpen(true)} className="rounded-lg border-orange-200 text-orange-700 hover:bg-orange-50">
+              <IndianRupee className="w-4 h-4 mr-2" />
+              CTC Annexure (print / PDF)
+            </Button>
             {onEditClick && selectedUser.profile && (
               <Button onClick={onEditClick} className="rounded-lg bg-orange-500 hover:bg-orange-600 text-white">
                 <Edit className="w-4 h-4 mr-2" />
@@ -495,6 +502,8 @@ export function ViewUserProfileModal({
           </div>
         </DialogFooter>
       </DialogContent>
+
+      <CompensationAnnexureModal open={annexureOpen} onOpenChange={setAnnexureOpen} userId={selectedUser?._id || null} />
 
       {/* Hidden scrollbar style */}
       <style>{`
