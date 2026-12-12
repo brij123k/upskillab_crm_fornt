@@ -49,7 +49,7 @@ export const PortalShell = ({
       <div className="mx-auto mt-9 max-w-[1180px]">
         {hero.eyebrow && <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-200">{hero.eyebrow}</p>}
         <h1 className="mt-2 text-[clamp(28px,4vw,44px)] font-bold leading-[1.1]">{hero.title}</h1>
-        {hero.text && <p className="mt-3 max-w-[640px] text-[15px] leading-relaxed text-orange-50/90">{hero.text}</p>}
+        {hero.text && <p className="mt-3 max-w-[760px] text-[15px] leading-relaxed text-orange-50/90">{hero.text}</p>}
         {hero.extra}
       </div>
     </header>

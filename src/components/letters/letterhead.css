@@ -69,6 +69,11 @@
 .lh-slip .net .words { text-align: right; max-width: 58%; }
 .lh-slip .foot { margin-top: 10px; padding-top: 6px; border-top: 1px dashed #d9d5ce; font-size: 9px; color: #8a847b; display: flex; justify-content: space-between; gap: 8px; }
 
-/* Annexure I – compensation table */
-.lh-editable table.lh-table .ann-note { font-size: 9.5px; color: #8a847b; }
-.lh-editable table.lh-table tr.net td { background: #ecfdf3; color: #065f46; }
+/* Annexure I – compensation details: centred title, black & white only */
+.lh-editable .dense h3.ann { text-align: center; font-style: normal; letter-spacing: .02em; color: #111; border-bottom: 1px solid #111; }
+.lh-editable table.lh-table .ann-note { font-size: 9.5px; color: #444; }
+.lh-editable .dense table.kv th, .lh-editable .dense table.kv td,
+.lh-editable .dense table.ann-table th, .lh-editable .dense table.ann-table td { border-color: #555; color: #111; }
+.lh-editable .dense table.kv th, .lh-editable .dense table.ann-table th { background: #e6e6e6; }
+.lh-editable .dense table.ann-table tr.total td { background: #f2f2f2; }
+.lh-editable .dense table.ann-table tr.net td { background: #e6e6e6; color: #111; font-weight: 700; }

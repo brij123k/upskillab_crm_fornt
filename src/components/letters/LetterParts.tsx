@@ -81,6 +81,7 @@ export function LetterComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
   const [anyFull, setAnyFull] = useState(false);
   const onFull = useCallback((v: boolean) => setAnyFull(v), []);
   const pageEls = () => items.map((p) => refs.current[p.id] || null);
@@ -101,10 +102,14 @@ export function LetterComposer({
     setBusy(true);
     let step = 'building the PDF';
     try {
+      setProgress('Building PDF…');
       const blob = await buildLetterPdf(pageEls());
       step = 'uploading the PDF';
-      const url = await uploadLetterPdf(blob, fileName);
+      const url = await uploadLetterPdf(blob, fileName, ({ attempt, percent }) =>
+        setProgress(`Uploading ${percent}%${attempt > 1 ? ` (retry ${attempt - 1})` : ''}`),
+      );
       step = 'saving the letter';
+      setProgress('Saving…');
       await onGenerated(url, blob);
     } catch (e: any) {
       const reason = errMsg(e, e?.message === 'Network Error' ? 'the server could not be reached' : 'unknown error');
@@ -112,6 +117,7 @@ export function LetterComposer({
       toast.error(`Failed while ${step}: ${reason}`, { duration: 10000 });
     } finally {
       setBusy(false);
+      setProgress('');
     }
   };
 
@@ -152,7 +158,7 @@ export function LetterComposer({
         </Button>
         <Button onClick={generate} disabled={busy || disabled} className="rounded-lg bg-orange-500 text-white hover:bg-orange-600">
           {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileText className="mr-1.5 h-4 w-4" />}
-          {generateLabel}
+          {busy && progress ? progress : generateLabel}
         </Button>
       </div>
     </div>

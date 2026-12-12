@@ -34,10 +34,17 @@ export const hrApi = {
   patch: <T = any>(path: string, body?: any) => unwrap<T>(axios.patch(`${base()}${path}`, body ?? {}, { headers: headers() })),
   del: <T = any>(path: string) => unwrap<T>(axios.delete(`${base()}${path}`, { headers: headers() })),
   /** Upload one file to S3 via the HR upload endpoint; returns { url, originalName }. */
-  upload: async (file: File, folder: 'documents' | 'expenses' | 'letters') => {
+  upload: async (file: File, folder: 'documents' | 'expenses' | 'letters', opts: { timeout?: number; onProgress?: (percent: number) => void } = {}) => {
     const form = new FormData();
     form.append('file', file);
-    const res: any = await unwrap(axios.post(`${base()}/hr/upload`, form, { params: { folder }, headers: headers(false) }));
+    const res: any = await unwrap(
+      axios.post(`${base()}/hr/upload`, form, {
+        params: { folder },
+        headers: headers(false),
+        timeout: opts.timeout ?? 120_000,
+        onUploadProgress: opts.onProgress ? (ev) => opts.onProgress!(ev.total ? Math.round((ev.loaded / ev.total) * 100) : 0) : undefined,
+      }),
+    );
     return res?.data as { url: string; originalName: string; fileName: string };
   },
 };

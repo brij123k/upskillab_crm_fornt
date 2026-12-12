@@ -3,6 +3,7 @@
  * px). Every value is escaped. HR can still edit the text before the PDF
  * is generated.
  */
+import { flowLetterPages } from './letterFlow';
 
 export const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
@@ -166,7 +167,7 @@ export function compensationAnnexureHtml(d: AnnexureInput): string {
     b ? ['Monthly CTC', esc(rupees(b.monthlyCtc))] : null,
     variable ? ['Fixed Compensation (per year)', esc(rupees(fixed))] : null,
     variable ? ['Variable Compensation (per year)', esc(rupees(variable))] : null,
-    b ? ['Monthly Take-home (approx.)', esc(rupees(b.netMonthly))] : null,
+    b ? ['Monthly Net Take Home (approx.)', esc(rupees(b.netMonthly))] : null,
   ].filter(Boolean) as string[][];
   const factRows = facts.map(([k, v]) => `<tr><td><b>${k}</b></td><td class="c">${v}</td></tr>`).join('');
 
@@ -183,7 +184,7 @@ export function compensationAnnexureHtml(d: AnnexureInput): string {
       ...ctcEmployer.map((l) => row(esc(l.name), l.monthly, l.annual)),
       inCtc ? row('<b>Total CTC</b>', totalCtcM, totalCtcA, { cls: 'total' }) : '',
       ...b.deductions.map((l) => row(esc(l.key === 'pf' ? 'Employee PF Deduction' : l.name), l.monthly, l.annual, { minus: true })),
-      row('<b>Net Take-Home</b>', b.netMonthly, b.netAnnual, { cls: 'total net' }),
+      row('<b>Net Take Home</b>', b.netMonthly, b.netAnnual, { cls: 'total net' }),
       ...(otherEmployer.length
         ? [`<tr><td colspan="3"><i>Paid by the company ${inCtc ? 'on top of the CTC' : 'in addition'}</i></td></tr>`, ...otherEmployer.map((l) => row(esc(l.name), l.monthly, l.annual))]
         : []),
@@ -210,20 +211,14 @@ ${d.signature !== 'company' ? empSign(e.name) : ''}
 </div>`;
 }
 
-const salutation = (gender?: string) => {
-  const g = String(gender || '').toLowerCase();
-  return g === 'male' ? 'Mr. ' : g === 'female' ? 'Ms. ' : '';
-};
-
 /** "[Employee's Signature]" line at the end of each page. */
 const empSign = (name: string) => `<p class="esig"><span class="esig-name">${esc(name)}</span><br>[Employee’s Signature]</p>`;
 
 const amount = (n?: number | null) => Math.round(Number(n) || 0).toLocaleString('en-IN');
 
-export function offerLetterPages(d: OfferLetterInput): string[] {
+export async function offerLetterPages(d: OfferLetterInput): Promise<string[]> {
   const e = d.employee;
   const co = d.signatory.company || 'Upskillab';
-  const mr = salutation(e.gender);
   const notice = Number(d.noticeDays) || 30;
   const noticeWords = notice === 30 ? '30 (thirty) days’' : `${notice} days’`;
   const monthText = notice === 30 ? '1 (one) month’s' : `${notice} days’`;
@@ -233,8 +228,8 @@ export function offerLetterPages(d: OfferLetterInput): string[] {
   const page1 = `<div class="dense">
 ${header(d.number, d.date)}
 <h3 class="t">OFFER LETTER</h3>
-<p><b>Name: ${esc(mr)}${esc(e.name)}</b>${e.address ? `<br><b>Address: ${esc(e.address)}</b>` : ''}</p>
-<p><b>Dear ${esc(mr)}${esc(e.name)},</b></p>
+<p><b>Name: ${esc(e.name)}</b>${e.address ? `<br><b>Address: ${esc(e.address)}</b>` : ''}</p>
+<p><b>Dear ${esc(e.name)},</b></p>
 <p class="ind">With reference to your application and subsequent discussions you had with us, we are pleased to offer you an appointment in our company, on the following Terms and Conditions:</p>
 <h4>1. Date of Joining &amp; Work Location:</h4>
 <p class="ind">Your appointment becomes effective from the date of joining the services of the Company, which date shall be not later than <b>${esc(longDate(d.joiningDate))}</b>.</p>
@@ -253,7 +248,6 @@ ${header(d.number, d.date)}
   <li>Or any other applicable statutory deductions</li>
 </ol>
 <p>The Income Tax Liability with regards your salary and perks will be your liability, and will be governed by the tax laws of the country as applicable from time to time.</p>
-${empSign(e.name)}
 </div>`;
 
   const page2 = `<div class="dense">
@@ -266,7 +260,6 @@ ${empSign(e.name)}
 <p class="ind">You will be governed by the Company’s policies, regulations and procedures on the office timings, anti-sexual harassment, leave, travel, transfers, misconduct etc., presently in force or as introduced/amended from time to time. You are eligible for leave as per the Company’s leave policy, which can be viewed in your ‘${esc(co)} CRM’ account and/or the ‘Employee’s Handbook’ provided to you.</p>
 <h4>5. Retirement Age:</h4>
 <p class="ind">The age of Superannuation of an employee from Company Service is 60 years. You shall however, during your employment be required to be medically fit for the work for which you have been employed. As to whether an employee is medically fit, is an issue that will be professionally determined by the Company and the employee shall be bound by such determination. You will accordingly undergo periodic medical examination as and when intimated to you by the Company. The Company shall have the right to terminate your services immediately, in the event you are found to be medically unfit to perform your duties and responsibilities.</p>
-${empSign(e.name)}
 </div>`;
 
   const page3 = `<div class="dense">
@@ -280,7 +273,6 @@ ${empSign(e.name)}
 <p class="ind">You hereby agree and acknowledge that, in the event that you resign from the services of the Company within 30 (thirty) days from the date of signing this letter, you will not be entitled to receive an experience letter from the Company.</p>
 <h4>7. Confidential Information:</h4>
 <p class="ind">As an employee, you may come in to possession of information confidential to the Company and agree to keep confidential, the Company’s proprietary and confidential information obtained at any time during the period of your employment in the Company. Confidential information includes, and is not limited to; course material, videos, financial documents, student and lead data and other relevant documents. You shall not disclose such Confidential Information to any person. You shall not make any copies of the Confidential Information. You shall not disclose, reproduce or use any Confidential Information for any purpose except solely in connection with your performance in the Company. Your obligations with respect to confidentiality shall be more fully detailed under the Non-Disclosure and Confidential Information Agreement executed by you with the Company and you shall at all times be bound by the provisions laid therein.</p>
-${empSign(e.name)}
 </div>`;
 
   const page4 = `<div class="dense">
@@ -299,7 +291,6 @@ ${empSign(e.name)}
 <ol class="alpha">
   <li>As an employee in the full-time employment of the Company, you are required to devote your entire time, attention and effort to the furtherance of the business of the Company and to continually develop your professional skills in the interest of the Company and yourself. You shall not, during your employment with the Company, directly or indirectly engage yourself in or devote any time or attention to any part-time employment or business or position of monetary interest, other than that of the Company. Further, you shall not divulge, communicate or pass any information in any form, related to any aspect of the Company to anyone outside the Company.</li>
 </ol>
-${empSign(e.name)}
 </div>`;
 
   const page5 = `<div class="dense">
@@ -314,21 +305,24 @@ ${empSign(e.name)}
   <li>This letter constitutes the complete understanding between you and the Company regarding terms of your employment with the Company. This supersedes any and all other agreements, either written or oral, between you and the Company regarding your employment. Any modification of this letter will be effective only if it is in writing, signed by both parties.</li>
   <li>All disputes arising herein shall be governed by the laws of India and the jurisdiction to entertain and try such dispute shall vest exclusively in the courts of ${esc(court)}.</li>
 </ol>
-${empSign(e.name)}
 </div>`;
 
   const page6 = `<div class="dense">
 <p>The terms of your employment contract detailed above are strictly confidential and should be treated as privileged information between yourself and the Company. You are expected to maintain such information appropriately.</p>
 <p>You are requested to signify your acceptance of the terms and conditions through the link shared with this letter${d.respondBy ? ` by <b>${esc(longDate(d.respondBy))}</b>` : ''}, and by signing and returning to us the duplicate copy of this letter.</p>
 <p>We look forward to you joining us at the earliest. We are certain that you will find challenge, satisfaction and opportunity in your association with the Company.</p>
+<div class="keep">
 <p><b>Thanking you,</b></p>
 <p><b>Yours faithfully</b></p>
 <p><br><br><br><b>${esc(d.signatory.name || 'Authorised Signatory')}<br>${esc(d.signatory.title || 'Human Resources')}<br>${esc(co)}</b></p>
+</div>
+<div class="keep">
 <h4 class="acc">ACCEPTANCE</h4>
 <p>I accept the above mentioned terms and conditions.</p>
-<p><b>Name: ${esc(mr)}${esc(e.name)}</b></p>
+<p><b>Name: ${esc(e.name)}</b></p>
 <p><b>Signature: ………………………………………………</b></p>
 <p><b>Date: ____________________</b></p>
+</div>
 </div>`;
 
   /* Annexure 1 – the CTC breakup from the salary rules */
@@ -348,7 +342,19 @@ ${empSign(e.name)}
     signature: 'employee',
   });
 
-  return [page1, page2, page3, page4, page5, page6, page7];
+  // Sections 1–6 flow one after another so every page is filled (no half-empty
+  // pages); each page ends with the employee signature line. Annexure I starts
+  // on its own page.
+  const sections = [page1, page2, page3, page4, page5, page6];
+  const inner = (p: string) => p.replace(/^<div class="dense">\s*/, '').replace(/\s*<\/div>$/, '');
+  try {
+    const flowed = await flowLetterPages(sections.map(inner).join('\n'), empSign(e.name));
+    if (flowed.length) return [...flowed, page7];
+  } catch (err) {
+    console.warn('Letter pagination failed, using fixed pages', err);
+  }
+  const withSign = (p: string) => p.replace(/<\/div>$/, `${empSign(e.name)}\n</div>`);
+  return [...sections.map(withSign), page7];
 }
 
 /* ------------------------------------------------------------------ */

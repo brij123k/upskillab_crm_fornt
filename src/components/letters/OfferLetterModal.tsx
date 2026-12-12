@@ -163,7 +163,7 @@ export function OfferLetterModal({ open, onOpenChange, userId, userName, onChang
         salary = breakup?.earnings ? { breakup, employerPfInCtc: !!breakup.employerPfInCtc } : null;
       }
       setPages(
-        offerLetterPages({
+        await offerLetterPages({
           employee: { ...data.employee, designation: form.designation },
           number: ref,
           date: todayIso(),

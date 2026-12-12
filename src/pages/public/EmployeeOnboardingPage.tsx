@@ -81,7 +81,8 @@ type Errors = Record<string, string>;
 
 const DEFAULT_HR_EMAIL = 'hr@upskillab.com';
 const EMPTY_ADDRESS: AddressT = { addressLine1: '', addressLine2: '', city: '', state: '', country: 'India', pincode: '' };
-const EMPTY_BANK: BankT = { accountHolderName: '', bankName: '', accountNumber: '', ifscCode: '', branchName: '', accountType: '' };
+const DEFAULT_BANK_NAME = 'HDFC';
+const EMPTY_BANK: BankT = { accountHolderName: '', bankName: DEFAULT_BANK_NAME,accountNumber: '', ifscCode: '', branchName: '', accountType: '' };
 const EMPTY_DOCS: DocsT = { aadhaarFront: '', aadhaarBack: '', panCard: '', passbook: '', educationalCertificates: [] };
 
 /** Mandatory rows, always shown first and in this order. */
@@ -396,6 +397,10 @@ export function EmployeeOnboardingPage() {
           const raw = localStorage.getItem(draftKey(token));
           if (raw && res.linkActive) next = { ...next, ...JSON.parse(raw) };
         } catch { /* storage unavailable */ }
+        // Bank name defaults to HDFC (most salary accounts); the employee can change it.
+        if (!String(next.bankDetails?.bankName || '').trim()) {
+          next = { ...next, bankDetails: { ...EMPTY_BANK, ...(next.bankDetails || {}), bankName: DEFAULT_BANK_NAME } };
+        }
         setForm(next);
       } catch {
         setNotFound(true);
@@ -701,12 +706,21 @@ export function EmployeeOnboardingPage() {
         hrEmail={hrEmail}
         hero={{
           eyebrow: 'People & Culture · New joiner experience',
-          title: <>Welcome aboard, {firstName}!</>,
-          text: 'We’re excited to have you join Upskillab. Let’s get a few details so we can set up your employee records, payroll and access before your first day.',
+          title: <>Welcome to UpSkillab, {firstName}!</>,
+          text: (
+            <>
+              <span className="block font-semibold">We’re delighted to have you on board!</span>
+              <span className="mt-1 block">Welcome to UpSkillab – a place where talent meets opportunity and people grow together.</span>
+              <span className="mt-2 block">
+                We’re excited to begin this journey with you. To ensure a smooth joining experience, please complete a few essential details so our HR and
+                Administration teams can set up your employee profile, payroll, documentation and workplace access before your first day.
+              </span>
+            </>
+          ),
           extra: (
             <div className="mt-5 flex flex-wrap gap-2 text-xs">
               <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5">Onboarding ID: <strong>{onboardingId ?? '—'}</strong></span>
-              <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5"><Clock className="mr-1 inline h-3.5 w-3.5" />Takes about 10 minutes</span>
+              <span className="rounded-full border border-white/25 bg-white/10 px-3 py-1.5"><Clock className="mr-1 inline h-3.5 w-3.5" />Estimated completion time: 10–15 minutes</span>
             </div>
           ),
         }}
@@ -916,6 +930,17 @@ export function EmployeeOnboardingPage() {
             onPaste={(e) => e.preventDefault()}
             placeholder="Re-enter account number"
           />
+          {!err('confirmAccountNumber') && form.confirmAccountNumber && b.accountNumber && (
+            form.confirmAccountNumber === b.accountNumber ? (
+              <p className="mt-1 flex items-center gap-1 text-xs font-medium text-emerald-600">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Account numbers match
+              </p>
+            ) : (
+              <p className="mt-1 text-xs font-medium text-red-600">
+                Account numbers do not match – please re-enter the same account number.
+              </p>
+            )
+          )}
         </Field>
         <Field label="IFSC code" required error={err('ifscCode')}>
           <Input {...errAttr('ifscCode')} className={cn(inputCls(err('ifscCode')), 'uppercase')} value={b.ifscCode} onChange={(e) => setBank('ifscCode', e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))} placeholder="HDFC0001234" />
