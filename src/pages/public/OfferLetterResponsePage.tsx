@@ -261,14 +261,7 @@ export function OfferLetterResponsePage() {
                 >
                   {busy === 'yes' ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <ThumbsUp className="mr-2 h-5 w-5" />} Yes, I accept the offer
                 </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => setDeclining(true)}
-                  disabled={!!busy}
-                  className="h-14 rounded-[12px] bg-[#f3efeb] text-base font-bold text-slate-600 hover:bg-[#ebe5df]"
-                >
-                  <ThumbsDown className="mr-2 h-5 w-5" /> No, I decline
-                </Button>
+
               </div>
             ) : (
               <div className="space-y-3">
