@@ -1,7 +1,7 @@
-const url = "http://localhost:3000"
+// const url = "http://localhost:3000"
 // VITE_API_URL (e.g. http://localhost:3000) points a local dev run at a local backend;
 // builds without it keep using the live server.
-// const url = import.meta.env.VITE_API_URL || "https://crm.upskillab.in"
+const url = import.meta.env.VITE_API_URL || "https://crm.upskillab.in"
 const ApiConfig = {
   url,
   login:`${url}/users/login`,

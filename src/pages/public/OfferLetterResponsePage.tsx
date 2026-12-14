@@ -34,7 +34,9 @@ export function OfferLetterResponsePage() {
   const { token = '' } = useParams();
   const [offer, setOffer] = useState<Offer | null>(null);
   const [loading, setLoading] = useState(true);
-  const [invalid, setInvalid] = useState(false);
+  /** Why the offer could not be shown: bad link, expired, or a load error (retry). */
+  const [failure, setFailure] = useState<null | 'invalid' | 'expired' | 'error'>(null);
+  const [reload, setReload] = useState(0);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState<'yes' | 'no' | null>(null);
@@ -42,12 +44,18 @@ export function OfferLetterResponsePage() {
 
   useEffect(() => {
     document.title = 'Offer Letter | Upskillab';
+    setLoading(true);
+    setFailure(null);
     axios
       .get(`${ApiConfig.url}/offer-letter/${token}`)
       .then((r) => setOffer(r.data))
-      .catch(() => setInvalid(true))
+      .catch((e) => {
+        const status = e?.response?.status;
+        // Only a real "not found" means the link is wrong; network / server errors can be retried.
+        setFailure(status === 404 ? 'invalid' : status === 410 ? 'expired' : 'error');
+      })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, reload]);
 
   const respond = async (accept: boolean) => {
     setError('');
@@ -80,7 +88,29 @@ export function OfferLetterResponsePage() {
 
   /* -------- final / unavailable states -------- */
 
-  if (invalid || !offer) {
+  if (failure === 'expired') {
+    return (
+      <StatusPage hrEmail={hrEmail} eyebrow="Offer letter" heroTitle="Your offer letter" icon={<CalendarDays className="h-7 w-7 text-orange-500" />} title="Offer expired">
+        The joining date for this offer has passed, so it can no longer be accepted. Please contact{' '}
+        <a className="font-semibold text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.
+      </StatusPage>
+    );
+  }
+
+  if (failure === 'error') {
+    return (
+      <StatusPage hrEmail={hrEmail} eyebrow="Offer letter" heroTitle="Your offer letter" icon={<Lock className="h-7 w-7 text-orange-500" />} title="Could not load your offer">
+        We could not reach our server just now. Please check your internet connection and try again.
+        <p className="mt-5">
+          <Button onClick={() => setReload((n) => n + 1)} className="rounded-[10px] bg-[#f86306] font-bold text-white hover:bg-[#e05705]">
+            Try again
+          </Button>
+        </p>
+      </StatusPage>
+    );
+  }
+
+  if (failure || !offer) {
     return (
       <StatusPage hrEmail={hrEmail} eyebrow="Offer letter" heroTitle="Your offer letter" icon={<Lock className="h-7 w-7 text-orange-500" />} title="Link not valid">
         This offer link is not valid any more. Please contact <a className="font-semibold text-orange-600" href={`mailto:${hrEmail}`}>{hrEmail}</a>.

@@ -319,7 +319,8 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, onA
           ...EMPTY_EMPLOYMENT,
           departmentId: idOf(p.departmentId),
           annualCtc: p.salary ? String(Number(p.salary) * 12) : '',
-          salaryEffectiveFrom: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
+          // Defaults to the joining date; blank = follows the joining date once it is set.
+          salaryEffectiveFrom: p.statutoryDetails?.dateOfJoining || (user as any)?.offerLetter?.joiningDate || '',
           ptState: p.currentAddress?.state || p.address?.state || '',
           reportingSeniorId: idOf(p.reportingSeniorId),
           poolIds: (p.poolIds || []).map(idOf).filter(Boolean),
@@ -644,6 +645,9 @@ export function OnboardingReviewModal({ open, onOpenChange, user, onChanged, onA
                             <Label className="text-xs">Salary effective from</Label>
                             <Input type="date" className="h-9 bg-white" value={employment.salaryEffectiveFrom} disabled={disabled}
                               onChange={(e) => setEmployment((x) => ({ ...x, salaryEffectiveFrom: e.target.value }))} />
+                            <p className="text-[11px] text-slate-500">
+                              {employment.salaryEffectiveFrom ? 'Change it if the salary starts on another day.' : 'Leave blank to start on the joining date.'}
+                            </p>
                           </div>
                           {/* Professional Tax – hidden for now
                           <div className="space-y-1">
