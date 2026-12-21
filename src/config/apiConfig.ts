@@ -115,6 +115,15 @@ addNewLevel: `${url}/level`,
   // Orders behind a number of the order report
   orderTargetReportOrders:`${url}/order/report/target-achievement/orders`,
   orderInvoice:(orderId:string)=>`${url}/order/${orderId}/invoice`,
+  // Order workflow (MOM 2026-12-19): punch for team/company, pending orders, approvals
+  orderPunchOptions:`${url}/order/workflow/punch-options`,
+  myPendingOrderTasks:`${url}/order/workflow/pending-tasks/mine`,
+  pendingOrderTasks:`${url}/order/workflow/pending-tasks`,
+  cancelPendingOrderTask:(taskId:string)=>`${url}/order/workflow/pending-tasks/${taskId}/cancel`,
+  myOrderApprovals:`${url}/order/workflow/approvals/mine`,
+  orderApprovals:`${url}/order/workflow/approvals`,
+  rejectOrder:(orderId:string)=>`${url}/order/reject/${orderId}`,
+  sendBackOrder:(orderId:string)=>`${url}/order/send-back/${orderId}`,
   // order payments v2 (multiple sources + credits)
   getOrderFinancials:(orderId:string)=>`${url}/order/${orderId}/financials`,
   updateOrderFinancials:(orderId:string)=>`${url}/order/${orderId}/financials`,

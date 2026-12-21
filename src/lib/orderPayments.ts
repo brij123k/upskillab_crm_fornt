@@ -42,6 +42,10 @@ export interface LumpsumPaymentEntry {
   amountReceived: number;
   /** Amount paid at registration; counted as received immediately. */
   registrationAmount?: number;
+  /** Frozen copy of the registration payment (paymentDate / mode then show the latest money added). */
+  registrationPaymentDate?: string;
+  registrationPaymentMode?: string;
+  registrationTransactionId?: string;
   paymentDate?: string;
   transactionId?: string;
   status: string;

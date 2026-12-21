@@ -45,9 +45,16 @@ interface Metrics {
   admissions: number;
   target: number;
   booked: number;
+  /** money received on orders not approved yet */
+  pendingRealised: number;
   lastMonthRealised: number;
+  /** received on approved orders (this month + last month's admissions) */
   realised: number;
+  /** loan amount - disbursed amount (partner's cut) */
+  subvention: number;
   unrealised: number;
+  /** realised - subvention */
+  netRealised: number;
   regRevenue: number;
   achievementPct: number | null;
 }
@@ -84,6 +91,8 @@ interface ReportData {
   team: boolean;
   rows: Row[];
   totals: Totals;
+  /** orders punched in the company's name (kept out of the people rows) */
+  company?: (Omit<Metrics, 'registrations' | 'admissions' | 'target' | 'achievementPct'> & { orders: number }) | null;
 }
 
 interface LevelType {
@@ -136,18 +145,21 @@ const achievementTone = (value: number | null) =>
 function sumRows(rows: Row[]): Totals {
   const sum = (k: keyof Row) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
   const target = sum('target');
-  const realised = sum('realised');
+  const netRealised = sum('netRealised');
   return {
     people: rows.length,
     registrations: sum('registrations'),
     admissions: sum('admissions'),
     target,
     booked: sum('booked'),
+    pendingRealised: sum('pendingRealised'),
     lastMonthRealised: sum('lastMonthRealised'),
-    realised,
+    realised: sum('realised'),
+    subvention: sum('subvention'),
     unrealised: sum('unrealised'),
+    netRealised,
     regRevenue: sum('regRevenue'),
-    achievementPct: target > 0 ? Math.round((realised / target) * 10000) / 100 : null,
+    achievementPct: target > 0 ? Math.round((netRealised / target) * 10000) / 100 : null,
   };
 }
 
@@ -156,11 +168,23 @@ const CLICKABLE = new Set<string>([
   'registrations',
   'admissions',
   'booked',
+  'pendingRealised',
   'realised',
+  'subvention',
   'unrealised',
+  'netRealised',
   'lastMonthRealised',
   'achievementPct',
 ]);
+
+/** Achievement bands for the row filter. */
+const BANDS: Record<string, { label: string; test: (v: number | null) => boolean }> = {
+  all: { label: 'Any achievement', test: () => true },
+  below50: { label: 'Below 50%', test: (v) => v !== null && v < 50 },
+  '50to80': { label: '50% – 80%', test: (v) => v !== null && v >= 50 && v < 80 },
+  above80: { label: '80% and above', test: (v) => v !== null && v >= 80 },
+  noTarget: { label: 'No target set', test: (v) => v === null },
+};
 
 /* -------------------------------------------------------------------------- */
 
@@ -173,6 +197,14 @@ export function OrderTargetReport() {
   const [showTeam, setShowTeam] = useState(false);
   const [month, setMonth] = useState(currentMonthKey());
   const [search, setSearch] = useState('');
+  // Order filters (sent to the server, MOM point 13)
+  const [orderType, setOrderType] = useState('all');
+  const [paymentMode, setPaymentMode] = useState('all');
+  const [courseInput, setCourseInput] = useState('');
+  const [courseName, setCourseName] = useState('');
+  // Row filters (client side)
+  const [band, setBand] = useState('all');
+  const [hideEmpty, setHideEmpty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<ReportData | null>(null);
   // Number clicked in the table (opens the orders / achievement breakdown)
@@ -203,6 +235,20 @@ export function OrderTargetReport() {
     })();
   }, []);
 
+  // course search: wait for the user to stop typing
+  useEffect(() => {
+    const t = setTimeout(() => setCourseName(courseInput.trim()), 450);
+    return () => clearTimeout(t);
+  }, [courseInput]);
+
+  const orderFilters = useMemo(() => {
+    const f: Record<string, string> = {};
+    if (orderType !== 'all') f.orderType = orderType;
+    if (paymentMode !== 'all') f.paymentMode = paymentMode;
+    if (courseName) f.courseName = courseName;
+    return f;
+  }, [orderType, paymentMode, courseName]);
+
   /* ---------------- data ---------------- */
   const load = useCallback(async () => {
     if (!selectedLevel) return;
@@ -210,7 +256,7 @@ export function OrderTargetReport() {
     try {
       const res: ReportData = await getDataHandlerWithToken(
         ApiConfig.orderTargetReport,
-        { month, level: Number(selectedLevel) || 1, ...(showTeam ? { team: true } : {}) },
+        { month, level: Number(selectedLevel) || 1, ...(showTeam ? { team: true } : {}), ...orderFilters },
         null,
         true,
       );
@@ -227,7 +273,7 @@ export function OrderTargetReport() {
       setTeamRows({});
       setLoading(false);
     }
-  }, [month, selectedLevel, showTeam]);
+  }, [month, selectedLevel, showTeam, orderFilters]);
 
   useEffect(() => {
     load();
@@ -247,7 +293,7 @@ export function OrderTargetReport() {
       try {
         const res: ReportData = await getDataHandlerWithToken(
           ApiConfig.orderTargetReport,
-          { month, level: Number(selectedLevel) || 1, team: true, parentId: userId },
+          { month, level: Number(selectedLevel) || 1, team: true, parentId: userId, ...orderFilters },
           null,
           true,
         );
@@ -274,14 +320,17 @@ export function OrderTargetReport() {
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
     const scoped = filterRows(data?.rows || [], (r: Row) => r.userId); // BD: self + own team
+    const bandTest = (BANDS[band] || BANDS.all).test;
     return (term
       ? scoped.filter((r) =>
           [r.name, r.employeeId, r.email, r.roleName].some((v) => String(v ?? '').toLowerCase().includes(term)),
         )
       : scoped
     )
-      .sort((a, b) => b.realised - a.realised || b.booked - a.booked || a.name.localeCompare(b.name));
-  }, [data, search, filterRows]);
+      .filter((r) => bandTest(r.achievementPct))
+      .filter((r) => !hideEmpty || r.registrations || r.admissions || r.booked || r.realised || r.pendingRealised)
+      .sort((a, b) => b.netRealised - a.netRealised || b.booked - a.booked || a.name.localeCompare(b.name));
+  }, [data, search, filterRows, band, hideEmpty]);
 
   const grand = useMemo(() => sumRows(rows), [rows]);
   const levelName =
@@ -289,39 +338,57 @@ export function OrderTargetReport() {
   const isTeamMode = !!data?.team;
 
   /* ---------------- columns (chooser) ---------------- */
-  const columnsUi = useReportColumns('order-target-report', [
+  const columnsUi = useReportColumns('order-target-report-v2', [
     { key: 'employee', label: 'Wellness Consultant', locked: true },
-    { key: 'registrations', label: 'Registration' },
-    { key: 'admissions', label: 'Adm Done' },
-    { key: 'target', label: 'Monthly Revenue Target' },
+    { key: 'registrations', label: 'Reg' },
+    { key: 'admissions', label: 'Adm' },
+    { key: 'target', label: 'Target' },
     { key: 'booked', label: 'Booked Revenue' },
+    { key: 'pendingRealised', label: 'Realised Revenue (Pending Approval)' },
     { key: 'lastMonthRealised', label: 'Till Date Realised In Last Month' },
-    { key: 'realised', label: 'Realised Revenue' },
+    { key: 'realised', label: 'Realised Revenue (Include Subvention Amount)' },
+    { key: 'subvention', label: 'Subvention Amount' },
     { key: 'unrealised', label: 'Unrealised Revenue' },
+    { key: 'netRealised', label: 'Net Realised' },
     { key: 'achievementPct', label: 'Achievement %' },
   ]);
   const metricColumns = columnsUi.visibleColumns.filter((c) => !c.locked) as { key: MetricKey; label: string }[];
 
+  const HEADER_HELP: Partial<Record<MetricKey, string>> = {
+    registrations: 'Registration orders of this month that are still registrations (approved or not)',
+    admissions: 'Admission Done orders of this month (approved or not)',
+    target: 'Monthly revenue target (Targets section)',
+    booked: "Full fee of this month's orders, approved or not (rejected orders excluded)",
+    pendingRealised: 'Money received on orders still waiting for manager / admin approval',
+    lastMonthRealised: `Money received this month on admissions of ${data?.previousMonthLabel || 'last month'}`,
+    realised: "Approved orders only: lumpsum / registration receipts + loan amounts (disbursed loans at the full loan amount) + subscription instalments paid, incl. last month's admissions",
+    subvention: "Loan partner's cut: loan amount − amount disbursed",
+    unrealised: "Fee still to be received on this month's orders",
+    netRealised: 'Realised revenue − subvention (loans counted at the disbursed amount)',
+    achievementPct: 'Net realised ÷ target',
+  };
+  const HEADER_LINES: Partial<Record<MetricKey, [string, string]>> = {
+    pendingRealised: ['Realised Revenue', '(Pending Approval)'],
+    lastMonthRealised: ['Till Date Realised', 'In Last Month'],
+    realised: ['Realised Revenue', '(Include Subvention Amount)'],
+    subvention: ['Subvention', 'Amount'],
+    unrealised: ['Unrealised', 'Revenue'],
+  };
   const headerLabel = (key: MetricKey, label: string) => {
-    if (key === 'lastMonthRealised')
-      return (
-        <span title={`Money received this month (till today) on admissions booked in ${data?.previousMonthLabel}`}>
-          Till Date Realised
-          <br />
-          In Last Month
-        </span>
-      );
-    if (key === 'realised')
-      return <span title="Everything realised this month: this month's admissions + registration amounts + money collected on last month's admissions">{label}</span>;
-    if (key === 'target')
-      return (
-        <span>
-          Monthly Revenue
-          <br />
-          Target
-        </span>
-      );
-    return label;
+    const lines = HEADER_LINES[key];
+    return (
+      <span title={HEADER_HELP[key]}>
+        {lines ? (
+          <>
+            {lines[0]}
+            <br />
+            {lines[1]}
+          </>
+        ) : (
+          label
+        )}
+      </span>
+    );
   };
 
   const metricValue = (key: MetricKey, m: Metrics) => {
@@ -337,6 +404,16 @@ export function OrderTargetReport() {
         );
       case 'unrealised':
         return <span className={m.unrealised > 0 ? 'font-semibold text-amber-700' : 'font-normal text-slate-400'}>{fmt(m.unrealised)}</span>;
+      case 'pendingRealised':
+        return <span className={m.pendingRealised > 0 ? 'font-semibold text-sky-700' : 'font-normal text-slate-400'}>{fmt(m.pendingRealised)}</span>;
+      case 'subvention':
+        return <span className={m.subvention > 0 ? 'font-semibold text-rose-600' : 'font-normal text-slate-400'}>{fmt(m.subvention)}</span>;
+      case 'netRealised':
+        return (
+          <span className={cn('inline-flex justify-center rounded-full px-2.5 py-1 text-[12.5px] font-bold tabular-nums ring-1 ring-inset', m.netRealised > 0 ? 'bg-orange-50 text-orange-700 ring-orange-200' : 'bg-slate-50 text-slate-400 ring-slate-200')}>
+            {fmt(m.netRealised)}
+          </span>
+        );
       case 'achievementPct':
         return (
           <span className={cn('inline-flex min-w-[4.5rem] justify-center rounded-full px-2.5 py-1 text-[12.5px] font-semibold ring-1 ring-inset', achievementTone(m.achievementPct))}>
@@ -350,7 +427,7 @@ export function OrderTargetReport() {
     }
   };
 
-  const openDrill = (metric: DrillMetric, title: string, userId?: string, parentId?: string) => {
+  const openDrill = (metric: DrillMetric, title: string, userId?: string, parentId?: string, company?: boolean) => {
     if (!data) return;
     setDrill({
       metric,
@@ -360,6 +437,8 @@ export function OrderTargetReport() {
       month: data.month,
       level: Number(selectedLevel) || 1,
       team: isTeamMode,
+      filters: orderFilters,
+      company,
     });
   };
 
@@ -367,7 +446,7 @@ export function OrderTargetReport() {
   const metricCell = (key: MetricKey, m: Metrics, open: () => void) => {
     const content = metricValue(key, m);
     const value = Number(m[key]) || 0;
-    if (!CLICKABLE.has(key) || (!value && key !== 'achievementPct') || (key === 'achievementPct' && m.achievementPct === null && !m.realised)) {
+    if (!CLICKABLE.has(key) || (!value && key !== 'achievementPct') || (key === 'achievementPct' && m.achievementPct === null && !m.netRealised)) {
       return content;
     }
     return (
@@ -388,7 +467,7 @@ export function OrderTargetReport() {
       const canExpand = isTeamMode && r.teamSize > 0;
       const open = expanded.has(r.userId);
       const busy = loadingTeam.has(r.userId);
-      const idle = !r.registrations && !r.admissions && !r.realised;
+      const idle = !r.registrations && !r.admissions && !r.realised && !r.pendingRealised && !r.booked;
       const out: JSX.Element[] = [
         <TableRow key={`${depth}-${r.userId}`} className={cn(RT.row, depth > 0 && 'bg-orange-50/30')}>
           <TableCell className={cn(RT.tdLeft, RT.tdSticky, depth > 0 && 'bg-orange-50/60')}>
@@ -457,6 +536,31 @@ export function OrderTargetReport() {
     </TableRow>
   );
 
+  /** Orders punched in the company's name: not in any person's row. */
+  const companyMetrics: Metrics | null = data?.company
+    ? { registrations: 0, admissions: 0, target: 0, ...data.company, achievementPct: null }
+    : null;
+  const companyRow = () =>
+    companyMetrics ? (
+      <TableRow key="company" className={cn(RT.row, 'bg-indigo-50/40')}>
+        <TableCell className={cn(RT.tdLeft, RT.tdSticky, 'bg-indigo-50')}>
+          <div className="min-w-[230px]">
+            <div className="text-sm font-semibold text-slate-800">Upskillab (Company)</div>
+            <div className="text-xs text-slate-500">{data?.company?.orders || 0} order(s) punched in the company's name</div>
+          </div>
+        </TableCell>
+        {metricColumns.map((c) => (
+          <TableCell key={c.key} className={RT.td}>
+            {['registrations', 'admissions', 'target', 'achievementPct'].includes(c.key) ? (
+              <span className="text-slate-300">–</span>
+            ) : (
+              metricCell(c.key, companyMetrics, () => openDrill(c.key as DrillMetric, 'Upskillab (Company)', undefined, undefined, true))
+            )}
+          </TableCell>
+        ))}
+      </TableRow>
+    ) : null;
+
   /* ---------------- export ---------------- */
   const exportCsv = () => {
     if (!rows.length) {
@@ -479,6 +583,7 @@ export function OrderTargetReport() {
       lines.push([r.name, r.employeeId ?? '', r.roleName ?? '', ...(isTeamMode ? [r.members] : []), ...metricValues(r)]),
     );
     lines.push([`Total (${grand.people})`, '', '', ...(isTeamMode ? [''] : []), ...metricValues(grand)]);
+    if (companyMetrics) lines.push(['Upskillab (Company)', '', '', ...(isTeamMode ? [''] : []), ...metricValues(companyMetrics)]);
     const csv = [header, ...lines]
       .map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','))
       .join('\n');
@@ -491,7 +596,25 @@ export function OrderTargetReport() {
     toast({ title: 'Export successful' });
   };
 
-  const hasActiveFilters = showTeam || month !== currentMonthKey() || search !== '';
+  const hasActiveFilters =
+    showTeam ||
+    month !== currentMonthKey() ||
+    search !== '' ||
+    orderType !== 'all' ||
+    paymentMode !== 'all' ||
+    courseInput !== '' ||
+    band !== 'all' ||
+    hideEmpty;
+  const resetFilters = () => {
+    setShowTeam(false);
+    setMonth(currentMonthKey());
+    setSearch('');
+    setOrderType('all');
+    setPaymentMode('all');
+    setCourseInput('');
+    setBand('all');
+    setHideEmpty(false);
+  };
 
   /* ---------------- render ---------------- */
   return (
@@ -598,11 +721,75 @@ export function OrderTargetReport() {
           </div>
 
           {hasActiveFilters && (
-            <div className="flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-600">
+            <button
+              type="button"
+              onClick={resetFilters}
+              title="Clear all filters"
+              className="flex items-center gap-1.5 rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-600 hover:bg-orange-100"
+            >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-orange-500" />
-              Filters active
-            </div>
+              Filters active · Reset
+            </button>
           )}
+        </div>
+
+        {/* Order filters */}
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+          <Select value={orderType} onValueChange={setOrderType}>
+            <SelectTrigger className="h-9 w-40 rounded-xl border-slate-200 bg-slate-50 text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All order types</SelectItem>
+              <SelectItem value="Registration">Registration only</SelectItem>
+              <SelectItem value="Admission">Admission only</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={paymentMode} onValueChange={setPaymentMode}>
+            <SelectTrigger className="h-9 w-44 rounded-xl border-slate-200 bg-slate-50 text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All payment modes</SelectItem>
+              <SelectItem value="Lumpsum">Lumpsum</SelectItem>
+              <SelectItem value="Loan">Loan</SelectItem>
+              <SelectItem value="Subscription">Subscription</SelectItem>
+              <SelectItem value="Credit">Credit</SelectItem>
+              <SelectItem value="Mixed">Mixed (more than one)</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={band} onValueChange={setBand}>
+            <SelectTrigger className="h-9 w-44 rounded-xl border-slate-200 bg-slate-50 text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(BANDS).map(([k, b]) => (
+                <SelectItem key={k} value={k}>
+                  {b.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="relative min-w-[200px] flex-1">
+            <GraduationCap className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <Input
+              placeholder="Course name..."
+              value={courseInput}
+              onChange={(e) => setCourseInput(e.target.value)}
+              className="h-9 rounded-xl border-slate-200 bg-slate-50 pl-9 text-sm"
+            />
+          </div>
+          <div className="flex items-center space-x-2">
+            <Checkbox
+              id="hide-empty-order-report"
+              checked={hideEmpty}
+              onCheckedChange={(checked) => setHideEmpty(checked === true)}
+              className="h-4 w-4 rounded border-slate-300 data-[state=checked]:border-orange-500 data-[state=checked]:bg-orange-500"
+            />
+            <Label htmlFor="hide-empty-order-report" className="cursor-pointer text-xs font-medium text-slate-600">
+              Hide people with no orders
+            </Label>
+          </div>
         </div>
       </div>
 
@@ -628,6 +815,19 @@ export function OrderTargetReport() {
           <span>
             Month: <span className="font-medium text-slate-700">{data.monthLabel}</span>
           </span>
+          {Object.keys(orderFilters).length > 0 && (
+            <>
+              <span className="h-1 w-1 rounded-full bg-slate-300" />
+              <span>
+                Orders:{' '}
+                <span className="font-medium text-slate-700">
+                  {[orderFilters.orderType, orderFilters.paymentMode, orderFilters.courseName && `“${orderFilters.courseName}”`]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </span>
+            </>
+          )}
           {search && (
             <>
               <span className="h-1 w-1 rounded-full bg-slate-300" />
@@ -651,7 +851,7 @@ export function OrderTargetReport() {
             <Target className="h-7 w-7 text-slate-300" />
           </div>
           <p className="text-base font-medium text-slate-600">No employees found</p>
-          <p className="mt-1 text-sm text-slate-400">Try another level or month</p>
+          <p className="mt-1 text-sm text-slate-400">Try another level, month or filter</p>
         </div>
       ) : (
         <div className="space-y-5">
@@ -674,9 +874,15 @@ export function OrderTargetReport() {
             <KpiCard
               icon={IndianRupee}
               tone="green"
-              label="Realised Revenue"
-              value={`₹ ${fmt(grand.realised)}`}
-              sub={grand.target > grand.realised ? `₹ ${fmt(grand.target - grand.realised)} to go` : grand.target ? 'Target met' : undefined}
+              label="Net Realised"
+              value={`₹ ${fmt(grand.netRealised)}`}
+              sub={
+                grand.target > grand.netRealised
+                  ? `₹ ${fmt(grand.target - grand.netRealised)} to go${grand.pendingRealised ? ` · ₹ ${fmt(grand.pendingRealised)} pending approval` : ''}`
+                  : grand.target
+                    ? 'Target met'
+                    : undefined
+              }
             />
             <KpiCard
               icon={TrendingUp}
@@ -688,18 +894,18 @@ export function OrderTargetReport() {
           </KpiGrid>
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-            <ChartCard title="Overall Achievement" subtitle={`Realised revenue vs target · ${data?.monthLabel || ''}`}>
+            <ChartCard title="Overall Achievement" subtitle={`Net realised revenue vs target · ${data?.monthLabel || ''}`}>
               <div className="py-2">
                 <Gauge
                   value={Math.min(100, grand.achievementPct || 0)}
                   label="Target achieved"
-                  sub={`₹ ${fmt(grand.realised)} of ₹ ${fmt(grand.target)}`}
+                  sub={`₹ ${fmt(grand.netRealised)} net of ₹ ${fmt(grand.target)}`}
                 />
               </div>
             </ChartCard>
             <ChartCard title="Target vs Revenue" subtitle="Employees with the largest targets" className="xl:col-span-2">
               <TargetProgressList
-                data={rows.map((r) => ({ name: r.name, target: Number(r.target || 0), achieved: Number(r.realised || 0) }))}
+                data={rows.map((r) => ({ name: r.name, target: Number(r.target || 0), achieved: Number(r.netRealised || 0) }))}
                 formatValue={(v) => `₹${fmt(v)}`}
               />
             </ChartCard>
@@ -725,18 +931,22 @@ export function OrderTargetReport() {
               <TableBody>
                 {renderRows(rows, 0)}
                 {totalRow('grand-total', `Total · ${grand.people} employees`, grand, true)}
+                {companyRow()}
               </TableBody>
             </Table>
           </div>
-          <p className="text-xs text-slate-500">
-            Registration and Adm Done come from the Leads section: leads the employee moved to “Registration Done” / “Admission
-            Done” this month (a lead that reached Admission Done counts only as an admission). Revenue comes from approved orders,
-            whatever their payment status. Booked = full fee of this month's approved registrations and admissions (an order is
-            booked once). Unrealised = fee − received on those orders. Realised = everything realised this month: whatever was
-            received on this month's registrations (even only the registration amount) + money received from the 1st on this
-            month's admissions (nothing counted twice) + money collected on {data?.previousMonthLabel} admissions (also shown alone
-            as “Till Date Realised In Last Month”). Achievement % =
-            realised ÷ target. Click a count to see its leads, or an amount to see its orders.
+          <p className="text-xs leading-relaxed text-slate-500">
+            Reg = registration orders of the month that are still registrations; Adm = Admission Done orders of the month (both
+            count approved and unapproved orders, rejected are left out). Booked Revenue = full fee of this month's orders, approved
+            or not (a registration booked in an earlier month is not booked again on admission). Realised Revenue (Pending
+            Approval) = money received on orders still waiting for approval; it moves to Realised once approved. Till Date Realised
+            In Last Month = money received this month on approved {data?.previousMonthLabel} admissions. Realised Revenue (Include
+            Subvention Amount) = on approved orders: registration / lumpsum receipts + loan amounts (a disbursed loan counts at the
+            full loan amount) + subscription instalments paid, last month's admissions included. Subvention Amount = loan amount −
+            disbursed amount (e.g. ₹30,000 loan, ₹27,000 disbursed → ₹3,000); it is not unrealised. Unrealised = fee still to be
+            received. Net Realised = Realised − Subvention (loans at the disbursed amount). Achievement % = Net Realised ÷ Target.
+            Orders punched in the company's name have their own row. Click any number to see its orders; click Achievement % for
+            the full calculation.
             {isTeamMode && ' With Team on, a row adds up the person and everyone under them, targets included.'}
           </p>
         </div>

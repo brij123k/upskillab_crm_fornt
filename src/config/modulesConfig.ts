@@ -124,6 +124,7 @@ export const modulesConfig: Record<string, ModuleConfig> = {
       { id: 'read_pending_credits', label: 'View Pending Credits Report' },
       { id: 'read_all', label: 'All Orders Access (Subscriptions page: every order’s subscriptions & payments)' },
       { id: 'update_approved', label: 'Edit Approved Orders (student details only; payments stay locked)' },
+      { id: 'create_for_others', label: 'Punch Orders for Others (another counsellor or the company)' },
     ]
   },
   loan_partner: {

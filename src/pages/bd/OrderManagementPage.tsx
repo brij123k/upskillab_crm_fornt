@@ -1,4 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { OrderDetailsDialog } from '@/components/orders/OrderDetailsDialog';
+import { OrderDecisionDialog, DecisionAction } from '@/components/orders/OrderDecisionDialog';
+import { APPROVAL_STATUSES, APPROVAL_TONE, approvalStatusOf, refreshOrderWorkflow } from '@/lib/orderWorkflow';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,6 +25,7 @@ import {
     DollarSign,
     CheckCircle2,
     XCircle,
+    RotateCcw,
     ShieldCheck,
     ShieldX,
     History,
@@ -211,12 +216,20 @@ interface OrderType {
     invoiceSentAt?: string;
     GSTEnabled?: boolean;
     GSTAmount?: number;
+    /** GST rate in % (default 18). */
+    GSTPercentage?: number;
     /** 'Registration' = only the registration amount taken; missing = Admission (older orders). */
     orderType?: OrderStage;
     registrationAmount?: number;
     registrationDate?: string;
     admissionDate?: string;
     leadId?: number;
+    /** Approval workflow (MOM 2026-12-19). */
+    approvalStatus?: string;
+    approvalRemarks?: string;
+    createdBy?: string;
+    createdByName?: string;
+    punchedFor?: 'self' | 'subordinate' | 'company';
 }
 
 interface LeadType {
@@ -268,6 +281,8 @@ interface OrderForm {
     discount: number;
     GSTEnabled?: boolean;
     GSTAmount?: number;
+    /** GST rate in % (default 18). */
+    GSTPercentage?: number;
     orderDate: string;
     feeDepositDate: string;
     remarks: string;
@@ -276,8 +291,11 @@ interface OrderForm {
     /** Registration (registration amount only) or Admission (full payment plan). */
     orderType: OrderStage;
     registration: RegistrationInput;
-    /** Lead the order is created from (logged in the lead history). */
+    /** Lead the order is created from (logged in the lead history). Required. */
     leadId?: number;
+    /** Punching for: self, another counsellor, or the company (admin / orders:create_for_others). */
+    punchedFor?: 'self' | 'subordinate' | 'company';
+    punchCounsellorId?: string;
 }
 
 /** Payment modes an order can be filtered by (matches paymentMode or any of paymentModes). */
@@ -305,6 +323,7 @@ const emptyOrderForm = (): OrderForm => ({
     discount: 0,
     GSTEnabled: false,
     GSTAmount: 0,
+    GSTPercentage: 18,
     orderDate: new Date().toISOString().slice(0, 16),
     feeDepositDate: new Date().toISOString().slice(0, 16),
     remarks: '',
@@ -312,6 +331,8 @@ const emptyOrderForm = (): OrderForm => ({
     orderType: 'Admission',
     registration: { registrationAmount: 0, registrationDate: todayInput(), registrationMode: 'UPI' },
     leadId: undefined,
+    punchedFor: 'self',
+    punchCounsellorId: '',
 });
 
 /** Result of GET /order/lookup/student. */
@@ -339,6 +360,7 @@ interface Filters {
     counsellorId: string;
     groupFilter: boolean;
     orderType: string;
+    approvalStatus: string;
     page: number;
     limit: number;
 }
@@ -351,6 +373,7 @@ import { ApproveOrderDialog, LmsBadge, OrderLmsInfo, OrderLmsPanel } from '@/com
 import { RazorpaySubscriptionDialog } from '@/components/orders/RazorpaySubscriptionDialog';
 import { AutopayLinkDialog, autopayLinksOf } from '@/components/orders/AutopayLinkDialog';
 import { ApprovedOrderEditDialog } from '@/components/orders/ApprovedOrderEditDialog';
+import { OrderLeadHistory, OrderLeadRef } from '@/components/orders/OrderLeadHistory';
 export function OrderManagementPage() {
     // State declarations
     const [orders, setOrders] = useState<OrderType[]>([]);
@@ -408,6 +431,7 @@ export function OrderManagementPage() {
         counsellorId: 'all',
         groupFilter: false,
         orderType: 'all',
+        approvalStatus: 'all',
         page: 1,
         limit: 10
     });
@@ -438,6 +462,14 @@ export function OrderManagementPage() {
     const [convertingOrder, setConvertingOrder] = useState<OrderType | null>(null);
     const [studentNotice, setStudentNotice] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
     const [lookingUpStudent, setLookingUpStudent] = useState(false);
+    // MOM 2026-12-19: punch for team / company, mandatory order for a lead stage, decisions
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [punchOptions, setPunchOptions] = useState<{ canPunchForOthers: boolean; companyName: string; members: { _id: string; name: string; employeeId?: string }[] }>({ canPunchForOthers: false, companyName: 'Company', members: [] });
+    const [mandatoryTask, setMandatoryTask] = useState<any>(null);
+    const [decision, setDecision] = useState<{ order: any; action: DecisionAction } | null>(null);
+    const [detailsOrderId, setDetailsOrderId] = useState<string | null>(null);
+    // Student name on an order -> that lead's full history
+    const [historyOrder, setHistoryOrder] = useState<OrderLeadRef | null>(null);
     const [updatingOrder, setUpdatingOrder] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
     const [leadSearchTerm, setLeadSearchTerm] = useState('');
@@ -448,13 +480,15 @@ export function OrderManagementPage() {
     const navigate = useNavigate();
 
     // Calculate final fee with GST
-    const calculateFinalFee = useCallback(() => {
-        let total = orderForm.totalFee - orderForm.discount;
-        if (orderForm.GSTEnabled && orderForm.GSTAmount) {
-            total += orderForm.GSTAmount;
-        }
-        return total;
-    }, [orderForm.totalFee, orderForm.discount, orderForm.GSTEnabled, orderForm.GSTAmount]);
+    // GST is entered as a % (default 18) of the fee after discount; the amount is calculated.
+    const roundMoney = (v: number) => Math.round((Number(v) || 0) * 100) / 100;
+    const feeBeforeGst = roundMoney((Number(orderForm.totalFee) || 0) - (Number(orderForm.discount) || 0));
+    const gstPercentage = orderForm.GSTPercentage ?? 18;
+    const gstAmount = orderForm.GSTEnabled ? roundMoney((feeBeforeGst * (Number(gstPercentage) || 0)) / 100) : 0;
+    const calculateFinalFee = useCallback(
+        () => roundMoney(feeBeforeGst + gstAmount),
+        [feeBeforeGst, gstAmount],
+    );
 
     // Build query params
    const buildQueryParams = useCallback(() => {
@@ -466,6 +500,7 @@ export function OrderManagementPage() {
     if (filters.paymentMode && filters.paymentMode !== "all") params.paymentMode = filters.paymentMode;
     if (filters.status && filters.status !== "all") params.status = filters.status;
     if (filters.orderType && filters.orderType !== "all") params.orderType = filters.orderType;
+    if (filters.approvalStatus && filters.approvalStatus !== "all") params.approvalStatus = filters.approvalStatus;
     if (filters.dateFilter === "custom") {
       if (filters.fromDate) params.fromDate = filters.fromDate;
       if (filters.toDate) params.toDate = filters.toDate;
@@ -621,6 +656,93 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         fetchOrders();
     }, [filters]);
 
+    // Team members / company a manager can punch an order for (MOM 2026-12-19)
+    useEffect(() => {
+        if (!hasPermission(permissions, 'orders', 'create')) return;
+        getDataHandlerWithToken(ApiConfig.orderPunchOptions, {}, null, true)
+            .then((res: any) => res && setPunchOptions(res))
+            .catch(() => undefined);
+    }, []);
+
+    // Lead moved to Registration / Admission Done -> its order must be punched now
+    // (opened from the mandatory pop-up with ?pendingTask=...).
+    useEffect(() => {
+        const taskId = searchParams.get('pendingTask');
+        if (!taskId) return;
+        let alive = true;
+        (async () => {
+            try {
+                const res: any = await getDataHandlerWithToken(ApiConfig.myPendingOrderTasks, {}, null, true);
+                const task = (res?.tasks || []).find((t: any) => t._id === taskId);
+                if (!alive) return;
+                if (!task) {
+                    // already punched (or closed by a senior)
+                    setMandatoryTask(null);
+                    setSearchParams({}, { replace: true });
+                    refreshOrderWorkflow();
+                    return;
+                }
+                resetForm();
+                setMandatoryTask(task);
+                setOrderForm({
+                    ...emptyOrderForm(),
+                    studentName: task.leadName || '',
+                    mobile: task.leadPhone || '',
+                    email: task.leadEmail || '',
+                    leadId: task.leadId,
+                    orderType: task.stage === 'Registration' ? 'Registration' : 'Admission',
+                });
+                setCreateModalOpen(true);
+            } catch {
+                /* the gate will show the task again */
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [searchParams]);
+
+    // Once the mandatory form is open, pick up an existing registration of the lead.
+    useEffect(() => {
+        if (createModalOpen && mandatoryTask) {
+            lookupStudent({ leadId: mandatoryTask.leadId, email: mandatoryTask.leadEmail, mobile: mandatoryTask.leadPhone });
+        }
+    }, [createModalOpen, mandatoryTask?._id]);
+
+    /** The create form cannot be closed while it is a mandatory order (MOM 2026-12-19). */
+    const handleCreateModalChange = (open: boolean) => {
+        if (!open && mandatoryTask) {
+            toast({
+                title: 'Order required',
+                description: `${mandatoryTask.leadName} is marked ${mandatoryTask.stage} Done. Please complete this order to continue.`,
+                variant: 'destructive',
+            });
+            return;
+        }
+        setCreateModalOpen(open);
+    };
+
+    /** EMI date may not be before the order date or the loan date. */
+    const loanDateErrors = (form: OrderForm) => {
+        if (form.orderType === 'Registration') return [] as string[];
+        const orderDay = String(form.orderDate || '').slice(0, 10);
+        const day = (v: any) => (v ? String(v).slice(0, 10) : '');
+        return (form.payments.loans || []).flatMap((l: any, i: number) => {
+            // a saved loan is checked only when one of its dates was changed (same as the server)
+            if (l.orig && ['loanDate', 'firstEmiDate', 'disbursementDate'].every((k) => day(l[k]) === day(l.orig?.[k]))) return [];
+            const label = form.payments.loans.length > 1 ? `Loan #${i + 1}` : 'Loan';
+            const emi = day(l.firstEmiDate);
+            const loanDay = day(l.loanDate);
+            const disb = day(l.disbursementDate);
+            const out: string[] = [];
+            if (emi && orderDay && emi < orderDay) out.push(`${label}: first EMI date cannot be before the order date`);
+            else if (emi && loanDay && emi < loanDay) out.push(`${label}: first EMI date cannot be before the loan date`);
+            if (disb && loanDay && disb < loanDay) out.push(`${label}: disbursement date cannot be before the loan date`);
+            else if (disb && emi && disb >= emi) out.push(`${label}: disbursement date must be before the first EMI date`);
+            return out;
+        });
+    };
+
     // Handle lead selection from search input
     const handleLeadSelectFromSearch = (selectedLead: LeadType) => {
         setOrderForm({
@@ -653,6 +775,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             discount: order.discount,
             GSTEnabled: order.GSTEnabled || false,
             GSTAmount: order.GSTAmount || 0,
+            // old orders saved only the amount: derive their rate from it
+            GSTPercentage:
+                order.GSTPercentage ??
+                (order.GSTEnabled && order.GSTAmount && (order.totalFee || 0) - (order.discount || 0) > 0
+                    ? Math.round((order.GSTAmount / ((order.totalFee || 0) - (order.discount || 0))) * 10000) / 100
+                    : 18),
             orderDate: new Date(order.orderDate).toISOString().slice(0, 16),
             feeDepositDate: new Date(order.feeDepositDate || order.orderDate).toISOString().slice(0, 16),
             remarks: order.remarks || '',
@@ -744,6 +872,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     // The order remark is mandatory; the credit remark is checked in validateDraft.
     const getPaymentErrors = () => [
         ...(orderForm.remarks?.trim() ? [] : ['Order remark is required']),
+        ...loanDateErrors(orderForm),
         ...(orderForm.orderType === 'Registration'
             ? registrationErrors(orderForm.registration, calculateFinalFee())
             : validateDraft(orderForm.payments, calculateFinalFee())),
@@ -787,6 +916,16 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         });
     };
 
+    /** Address, city, state and Pool (course vertical) are compulsory; GST % must be 0-100. */
+    const requiredFieldError = () => {
+        if (!String(orderForm.address || '').trim()) return 'Address is required';
+        if (!String(orderForm.city || '').trim()) return 'City is required';
+        if (!String(orderForm.state || '').trim()) return 'State is required';
+        if (!orderForm.courseVertical) return 'Select the Pool (Course Vertical)';
+        if (orderForm.GSTEnabled && !(Number(gstPercentage) >= 0 && Number(gstPercentage) <= 100)) return 'GST percentage must be between 0 and 100';
+        return '';
+    };
+
     // Create order
     const handleCreateOrder = async () => {
         try {
@@ -800,6 +939,24 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                     description: "Please fill all required fields",
                     variant: "destructive",
                 });
+                return;
+            }
+            const requiredError = requiredFieldError();
+            if (requiredError) {
+                toast({ title: "Required", description: requiredError, variant: "destructive" });
+                return;
+            }
+            // Orders are always punched against an existing lead (MOM 2026-12-19).
+            if (!orderForm.leadId) {
+                toast({
+                    title: "Lead required",
+                    description: "Search and select the student's lead from the list. Create the lead first if it does not exist.",
+                    variant: "destructive",
+                });
+                return;
+            }
+            if (orderForm.punchedFor === 'subordinate' && !orderForm.punchCounsellorId) {
+                toast({ title: "Counsellor required", description: "Select the counsellor this order is for.", variant: "destructive" });
                 return;
             }
             const paymentErrors = getPaymentErrors();
@@ -830,8 +987,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 feeDepositDate: new Date(orderForm.feeDepositDate).toISOString(),
                 remarks: orderForm.remarks,
                 GSTEnabled: orderForm.GSTEnabled,
-                GSTAmount: orderForm.GSTAmount,
+                GSTPercentage: orderForm.GSTEnabled ? Number(gstPercentage) || 0 : 0,
+                GSTAmount: gstAmount,
                 ...(orderForm.leadId ? { leadId: Number(orderForm.leadId) } : {}),
+                ...(orderForm.punchedFor && orderForm.punchedFor !== 'self' && !convertingOrder
+                    ? { punchedFor: orderForm.punchedFor, ...(orderForm.punchedFor === 'subordinate' ? { counsellorId: orderForm.punchCounsellorId } : {}) }
+                    : {}),
                 // paymentMode is derived by the API from the sources
                 ...(isRegistration
                     ? buildRegistrationPayload(orderForm)
@@ -852,6 +1013,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
 
             resetForm();
             setCreateModalOpen(false);
+            if (mandatoryTask) {
+                setMandatoryTask(null);
+                setSearchParams({}, { replace: true });
+            }
+            // goes to Pending Manager Approval; the pop-ups refresh at once
+            refreshOrderWorkflow();
             fetchOrders();
         } catch (error: any) {
             console.log(error);
@@ -868,6 +1035,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         try {
             setUpdatingOrder(true);
             setPaymentServerErrors([]);
+
+            const requiredError = requiredFieldError();
+            if (requiredError) {
+                toast({ title: "Required", description: requiredError, variant: "destructive" });
+                return;
+            }
 
             const paymentErrors = getPaymentErrors();
             if (paymentErrors.length) {
@@ -896,7 +1069,8 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 feeDepositDate: new Date(orderForm.feeDepositDate).toISOString(),
                 remarks: orderForm.remarks,
                 GSTEnabled: orderForm.GSTEnabled,
-                GSTAmount: orderForm.GSTAmount,
+                GSTPercentage: orderForm.GSTEnabled ? Number(gstPercentage) || 0 : 0,
+                GSTAmount: gstAmount,
                 // Registration stays a registration, or (switched to Admission) is converted.
                 // Items with _id update, items without _id are added, missing items are removed.
                 ...(isRegistrationOrder(selectedOrder) && orderForm.orderType === 'Registration'
@@ -909,12 +1083,14 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             const endpoint = ApiConfig.updateOrder(selectedOrder._id);
             await patchTokenDataHandler(endpoint, dataToSend, true);
 
+            const wasReturned = ['Sent Back', 'Rejected'].includes(approvalStatusOf(selectedOrder));
             toast({
                 title: "Success",
-                description: "Order updated successfully",
+                description: wasReturned ? "Order corrected and resubmitted for manager approval" : "Order updated successfully",
             });
 
             setEditModalOpen(false);
+            refreshOrderWorkflow();
             fetchOrders();
         } catch (error: any) {
             showApiError(error, "Failed to update order");
@@ -1401,6 +1577,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             counsellorId: 'all',
             groupFilter: false,
             orderType: 'all',
+            approvalStatus: 'all',
             page: 1,
             limit: 10
         });
@@ -1574,6 +1751,25 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         </Select>
       </div>
 
+      {/* Approval workflow */}
+      <div>
+        <Label className="text-xs font-semibold text-slate-500 uppercase">Approval</Label>
+        <Select
+          value={filters.approvalStatus}
+          onValueChange={(value) => handleFilterChange('approvalStatus', value)}
+        >
+          <SelectTrigger className="mt-1.5 rounded-xl">
+            <SelectValue placeholder="All" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All</SelectItem>
+            {APPROVAL_STATUSES.map((st) => (
+              <SelectItem key={st} value={st}>{st}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       {/* Date Filter */}
       <div>
         <Label className="text-xs font-semibold text-slate-500 uppercase">Date</Label>
@@ -1731,7 +1927,17 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 <div className="flex w-[200px] items-center gap-2.5">
                   <Avatar name={order.studentName} className="w-8 h-8 shrink-0 text-[11px]" />
                   <div className="min-w-0">
-                    <div className="truncate whitespace-nowrap text-sm font-semibold text-slate-900" title={order.studentName}>{order.studentName}</div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHistoryOrder({ leadId: order.leadId, studentName: order.studentName, orderId: order._id, courseName: order.courseName, mobile: order.mobile });
+                      }}
+                      title={order.leadId ? `Open lead #${order.leadId} history` : order.studentName}
+                      className="block max-w-full truncate whitespace-nowrap text-left text-sm font-semibold text-slate-900 underline decoration-dotted decoration-slate-300 underline-offset-4 hover:text-orange-600 hover:decoration-orange-400"
+                    >
+                      {order.studentName}
+                    </button>
                     <div className="whitespace-nowrap text-[11px] text-slate-400">{order.mobile}</div>
                   </div>
                 </div>
@@ -1761,8 +1967,8 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                 {order.discount > 0 && (
                   <div className="text-xs text-slate-400 line-through">{formatCurrency(order.totalFee)}</div>
                 )}
-                {order.GSTEnabled && order.GSTAmount && (
-                  <div className="text-xs text-slate-400">+GST: {formatCurrency(order.GSTAmount)}</div>
+                {!!order.GSTEnabled && !!order.GSTAmount && (
+                  <div className="text-xs text-slate-400">+GST{order.GSTPercentage ? ` ${order.GSTPercentage}%` : ''}: {formatCurrency(order.GSTAmount)}</div>
                 )}
               </TableCell>
               <TableCell>
@@ -1811,6 +2017,21 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       {step.label} {step.done ? 'approved' : 'pending'}
                     </span>
                   ))}
+                  {(() => {
+                    const st = approvalStatusOf(order);
+                    if (st !== 'Sent Back' && st !== 'Rejected') return null;
+                    return (
+                      <span
+                        title={order.approvalRemarks || st}
+                        className={cn("inline-flex w-fit max-w-[220px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset", APPROVAL_TONE[st])}
+                      >
+                        {st}{order.approvalRemarks ? `: ${order.approvalRemarks}` : ''}
+                      </span>
+                    );
+                  })()}
+                  {order.createdByName && order.createdByName !== order.counsellorName && (
+                    <span className="text-[11px] text-slate-500">Punched by {order.createdByName}</span>
+                  )}
                   {order.lms && <LmsBadge lms={order.lms} className="w-fit" />}
                 </div>
               </TableCell>
@@ -1828,7 +2049,8 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                   >
                     <Eye className="w-4 h-4 text-slate-400" />
                   </Button>
-                  {hasPermission(permissions, 'orders', 'read_loans') && !order.Approved && (
+                  {!order.Approved && (hasPermission(permissions, 'orders', 'read_loans') ||
+                    (['Sent Back', 'Rejected'].includes(approvalStatusOf(order)) && hasPermission(permissions, 'orders', 'update'))) && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -1878,6 +2100,31 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       <UserCheck className="w-3.5 h-3.5" /> Manager
                     </Button>
                   )}
+                  {!order.Approved && !['Sent Back', 'Rejected'].includes(approvalStatusOf(order)) &&
+                    (isAdminApprover || (canManagerApprove && !order.managerApproved &&
+                      String(order.counsellorId?._id || order.counsellorId) !== currentUserId &&
+                      String(order.createdBy || '') !== currentUserId)) && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setDecision({ order, action: 'send_back' })}
+                        className="h-8 w-8 p-0 rounded-lg hover:bg-orange-50"
+                        title="Send back for correction"
+                      >
+                        <RotateCcw className="w-4 h-4 text-orange-600" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setDecision({ order, action: 'reject' })}
+                        className="h-8 w-8 p-0 rounded-lg hover:bg-rose-50"
+                        title="Reject order"
+                      >
+                        <XCircle className="w-4 h-4 text-rose-600" />
+                      </Button>
+                    </>
+                  )}
                   {isAdminApprover && !order.Approved && (
                     <Button
                       variant="outline"
@@ -1896,7 +2143,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                       size="sm"
                       onClick={() => handleDownloadInvoice(order._id)}
                       className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100"
-                      title="Invoice PDF"
+                      title={order.GSTEnabled ? "Tax invoice PDF" : "Fee receipt PDF"}
                     >
                       <FileDown className="w-4 h-4 text-slate-500" />
                     </Button>
@@ -2004,8 +2251,21 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
 </Card>
 
            {/* Create Order Modal */}
-<Dialog open={createModalOpen} onOpenChange={setCreateModalOpen}>
-  <DialogContent className="rounded-2xl max-w-4xl max-h-[90vh] overflow-y-auto 
+<OrderDetailsDialog orderId={detailsOrderId} open={!!detailsOrderId} onOpenChange={(v) => !v && setDetailsOrderId(null)} />
+<OrderLeadHistory order={historyOrder} onClose={() => setHistoryOrder(null)} />
+<OrderDecisionDialog
+  order={decision?.order || null}
+  action={decision?.action || 'send_back'}
+  open={!!decision}
+  onOpenChange={(v) => !v && setDecision(null)}
+  onDone={fetchOrders}
+/>
+<Dialog open={createModalOpen} onOpenChange={handleCreateModalChange}>
+  <DialogContent
+    hideClose={!!mandatoryTask}
+    onEscapeKeyDown={(e) => { if (mandatoryTask) e.preventDefault(); }}
+    onInteractOutside={(e) => { if (mandatoryTask) e.preventDefault(); }}
+    className="rounded-2xl max-w-4xl max-h-[90vh] overflow-y-auto 
     [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
     
     <DialogHeader>
@@ -2018,6 +2278,49 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
     </DialogHeader>
 
     <div className="space-y-6 py-2">
+      {mandatoryTask && (
+        <div className="flex items-start gap-2 rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 text-sm text-orange-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            <b>{mandatoryTask.leadName}</b> (lead #{mandatoryTask.leadId}) was marked <b>{mandatoryTask.stage} Done</b>. Punching this
+            order is mandatory – this form stays open until the order is saved.
+          </span>
+        </div>
+      )}
+      {punchOptions.canPunchForOthers && !convertingOrder && (
+        <div className="grid grid-cols-1 gap-3 rounded-xl border border-sky-100 bg-sky-50/50 p-4 md:grid-cols-2">
+          <div>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">Punch this order for</Label>
+            <Select
+              value={orderForm.punchedFor || 'self'}
+              onValueChange={(v) => setOrderForm(prev => ({ ...prev, punchedFor: v as any, punchCounsellorId: v === 'subordinate' ? prev.punchCounsellorId : '' }))}
+            >
+              <SelectTrigger className="mt-1.5 rounded-xl bg-white"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="self">Myself</SelectItem>
+                <SelectItem value="subordinate">Another counsellor</SelectItem>
+                <SelectItem value="company">The company ({punchOptions.companyName})</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {orderForm.punchedFor === 'subordinate' && (
+            <div>
+              <Label className="text-xs font-semibold text-slate-500 uppercase">Counsellor *</Label>
+              <Select value={orderForm.punchCounsellorId || undefined} onValueChange={(v) => setOrderForm(prev => ({ ...prev, punchCounsellorId: v }))}>
+                <SelectTrigger className="mt-1.5 rounded-xl bg-white"><SelectValue placeholder="Select counsellor" /></SelectTrigger>
+                <SelectContent>
+                  {punchOptions.members.map((m) => (
+                    <SelectItem key={m._id} value={m._id}>{m.name}{m.employeeId ? ` (${m.employeeId})` : ''}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {orderForm.punchedFor === 'company' && (
+            <p className="self-end text-xs text-slate-600">The order is recorded in the company's name; you stay the person who punched it. It is not credited to any counsellor in the reports.</p>
+          )}
+        </div>
+      )}
       {(studentNotice || lookingUpStudent) && (
         <div
           className={cn(
@@ -2065,8 +2368,12 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                   }
                 }}
                 placeholder="Type student name to search leads..."
-                className="rounded-xl border-slate-200"
+                className={cn("rounded-xl border-slate-200", !orderForm.leadId && orderForm.studentName && "border-amber-300")}
+                disabled={!!mandatoryTask}
               />
+              <p className={cn("mt-1 text-[11px]", orderForm.leadId ? "text-emerald-600" : "text-amber-600")}>
+                {orderForm.leadId ? `Lead #${orderForm.leadId} selected` : 'Required: pick the lead from the search list (create the lead first if it is missing)'}
+              </p>
               {showLeadSuggestions && filteredLeads.length > 0 && (
                 <div className="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto">
                   {filteredLeads.map((lead) => (
@@ -2139,7 +2446,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">Address</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">Address <span className="text-rose-500">*</span></Label>
             <Input
               value={orderForm.address}
               onChange={(e) => setOrderForm({ ...orderForm, address: e.target.value })}
@@ -2148,7 +2455,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             />
           </div>
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">City</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">City <span className="text-rose-500">*</span></Label>
             <Input
               value={orderForm.city}
               onChange={(e) => setOrderForm({ ...orderForm, city: e.target.value })}
@@ -2157,7 +2464,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             />
           </div>
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">State</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">State <span className="text-rose-500">*</span></Label>
             <Input
               value={orderForm.state}
               onChange={(e) => setOrderForm({ ...orderForm, state: e.target.value })}
@@ -2173,7 +2480,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         <h3 className="text-base font-semibold text-slate-800 mb-4">Course Information</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">Pool (Course Vertical)</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">Pool (Course Vertical) <span className="text-rose-500">*</span></Label>
             <Select
               value={orderForm.courseVertical}
               onValueChange={(value) => setOrderForm({ ...orderForm, courseVertical: value })}
@@ -2287,7 +2594,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
           <div className="flex items-center gap-3">
             <div
               className="flex items-center gap-2 cursor-pointer"
-              onClick={() => setOrderForm({ ...orderForm, GSTEnabled: !orderForm.GSTEnabled })}
+              onClick={() => setOrderForm({ ...orderForm, GSTEnabled: !orderForm.GSTEnabled, GSTPercentage: orderForm.GSTPercentage ?? 18 })}
             >
               <div className={`w-4 h-4 rounded border ${orderForm.GSTEnabled ? 'bg-orange-600 border-orange-600' : 'border-slate-300'} flex items-center justify-center transition-all`}>
                 {orderForm.GSTEnabled && <div className="w-2 h-2 bg-white rounded-sm" />}
@@ -2296,18 +2603,33 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             </div>
           </div>
           {orderForm.GSTEnabled && (
-            <div className="mt-3">
-              <Label className="text-xs font-semibold text-slate-500 uppercase">GST Amount</Label>
-              <Input
-                type="number"
-                value={orderForm.GSTAmount}
-                onChange={(e) => setOrderForm({ ...orderForm, GSTAmount: parseInt(e.target.value) || 0 })}
-                placeholder="Enter GST amount"
-                className="mt-1.5 rounded-xl border-slate-200"
-              />
-              <p className="text-xs text-slate-400 mt-1">
-                This amount will be added to the final fee
-              </p>
+            <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <Label className="text-xs font-semibold text-slate-500 uppercase">GST %</Label>
+                <div className="relative mt-1.5">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    value={orderForm.GSTPercentage ?? 18}
+                    onChange={(e) => setOrderForm({ ...orderForm, GSTPercentage: e.target.value === '' ? 0 : Number(e.target.value) })}
+                    placeholder="18"
+                    className="rounded-xl border-slate-200 pr-8"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">%</span>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">Default 18%, on the fee after discount</p>
+              </div>
+              <div>
+                <Label className="text-xs font-semibold text-slate-500 uppercase">GST Amount (calculated)</Label>
+                <div className="mt-1.5 flex h-10 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800">
+                  {formatCurrency(gstAmount)}
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  {formatCurrency(feeBeforeGst)} × {Number(gstPercentage) || 0}% · added to the final fee
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -2315,8 +2637,10 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         <div className="bg-slate-50 rounded-xl p-4 mt-4">
           <p className="text-xs font-semibold text-slate-500 uppercase">Final Fee</p>
           <p className="text-2xl font-bold text-slate-800 mt-1">{formatCurrency(calculateFinalFee())}</p>
-          {orderForm.GSTEnabled && orderForm.GSTAmount && (
-            <p className="text-xs text-slate-400 mt-1">Including GST: {formatCurrency(orderForm.GSTAmount)}</p>
+          {orderForm.GSTEnabled && gstAmount > 0 && (
+            <p className="text-xs text-slate-400 mt-1">
+              {formatCurrency(feeBeforeGst)} + GST {Number(gstPercentage) || 0}% ({formatCurrency(gstAmount)})
+            </p>
           )}
         </div>
       </div>
@@ -2345,6 +2669,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             onChange={(registration) => setOrderForm(prev => ({ ...prev, registration }))}
             finalFee={calculateFinalFee()}
             disabled={addingOrder}
+            locked={!!convertingOrder && !isAdminApprover}
           />
         ) : (
           <>
@@ -2366,6 +2691,9 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
               loadingLoanPartners={loadingLoanPartners}
               disabled={addingOrder}
               serverErrors={paymentServerErrors}
+              // completing a registration as the admission: the registration amount is frozen for everyone
+              lockRegistration={!isAdminApprover || !!convertingOrder}
+              orderDate={orderForm.orderDate}
             />
           </>
         )}
@@ -2402,9 +2730,11 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
       {getPaymentErrors()[0]}
     </p>
   )}
-  <Button variant="outline" onClick={() => setCreateModalOpen(false)} disabled={addingOrder} className="rounded-xl">
-    Cancel
-  </Button>
+  {!mandatoryTask && (
+    <Button variant="outline" onClick={() => setCreateModalOpen(false)} disabled={addingOrder} className="rounded-xl">
+      Cancel
+    </Button>
+  )}
   <Button
     onClick={handleCreateOrder}
     disabled={addingOrder || getPaymentErrors().length > 0}
@@ -2590,9 +2920,9 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
                     <span>-{formatCurrency(selectedOrder.discount)}</span>
                   </div>
                 )}
-                {selectedOrder.GSTEnabled && selectedOrder.GSTAmount && (
+                {!!selectedOrder.GSTEnabled && !!selectedOrder.GSTAmount && (
                   <div className="flex justify-between text-sm text-blue-600 mt-2">
-                    <span>GST</span>
+                    <span>GST{selectedOrder.GSTPercentage ? ` (${selectedOrder.GSTPercentage}%)` : ''}</span>
                     <span>+{formatCurrency(selectedOrder.GSTAmount)}</span>
                   </div>
                 )}
@@ -2789,7 +3119,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">Address</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">Address <span className="text-rose-500">*</span></Label>
             <Input
               value={orderForm.address}
               onChange={(e) => setOrderForm({ ...orderForm, address: e.target.value })}
@@ -2797,7 +3127,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             />
           </div>
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">City</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">City <span className="text-rose-500">*</span></Label>
             <Input
               value={orderForm.city}
               onChange={(e) => setOrderForm({ ...orderForm, city: e.target.value })}
@@ -2805,7 +3135,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             />
           </div>
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">State</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">State <span className="text-rose-500">*</span></Label>
             <Input
               value={orderForm.state}
               onChange={(e) => setOrderForm({ ...orderForm, state: e.target.value })}
@@ -2820,7 +3150,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         <h3 className="text-base font-semibold text-slate-800 mb-4">Course Information</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <Label className="text-xs font-semibold text-slate-500 uppercase">Pool (Course Vertical)</Label>
+            <Label className="text-xs font-semibold text-slate-500 uppercase">Pool (Course Vertical) <span className="text-rose-500">*</span></Label>
             <Select
               value={orderForm.courseVertical}
               onValueChange={(value) => setOrderForm({ ...orderForm, courseVertical: value })}
@@ -2878,7 +3208,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
           <div className="flex items-center gap-3">
             <div
               className="flex items-center gap-2 cursor-pointer"
-              onClick={() => setOrderForm({ ...orderForm, GSTEnabled: !orderForm.GSTEnabled })}
+              onClick={() => setOrderForm({ ...orderForm, GSTEnabled: !orderForm.GSTEnabled, GSTPercentage: orderForm.GSTPercentage ?? 18 })}
             >
               <div className={`w-4 h-4 rounded border ${orderForm.GSTEnabled ? 'bg-orange-600 border-orange-600' : 'border-slate-300'} flex items-center justify-center transition-all`}>
                 {orderForm.GSTEnabled && <div className="w-2 h-2 bg-white rounded-sm" />}
@@ -2887,15 +3217,33 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             </div>
           </div>
           {orderForm.GSTEnabled && (
-            <div className="mt-3">
-              <Label className="text-xs font-semibold text-slate-500 uppercase">GST Amount</Label>
-              <Input
-                type="number"
-                value={orderForm.GSTAmount}
-                onChange={(e) => setOrderForm({ ...orderForm, GSTAmount: parseInt(e.target.value) || 0 })}
-                placeholder="Enter GST amount"
-                className="mt-1.5 rounded-xl border-slate-200"
-              />
+            <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <Label className="text-xs font-semibold text-slate-500 uppercase">GST %</Label>
+                <div className="relative mt-1.5">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    value={orderForm.GSTPercentage ?? 18}
+                    onChange={(e) => setOrderForm({ ...orderForm, GSTPercentage: e.target.value === '' ? 0 : Number(e.target.value) })}
+                    placeholder="18"
+                    className="rounded-xl border-slate-200 pr-8"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">%</span>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">Default 18%, on the fee after discount</p>
+              </div>
+              <div>
+                <Label className="text-xs font-semibold text-slate-500 uppercase">GST Amount (calculated)</Label>
+                <div className="mt-1.5 flex h-10 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-800">
+                  {formatCurrency(gstAmount)}
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  {formatCurrency(feeBeforeGst)} × {Number(gstPercentage) || 0}% · added to the final fee
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -2903,8 +3251,10 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
         <div className="bg-slate-50 rounded-xl p-4 mt-4">
           <p className="text-xs font-semibold text-slate-500 uppercase">Final Fee</p>
           <p className="text-2xl font-bold text-slate-800 mt-1">{formatCurrency(calculateFinalFee())}</p>
-          {orderForm.GSTEnabled && orderForm.GSTAmount && (
-            <p className="text-xs text-slate-400 mt-1">Including GST: {formatCurrency(orderForm.GSTAmount)}</p>
+          {orderForm.GSTEnabled && gstAmount > 0 && (
+            <p className="text-xs text-slate-400 mt-1">
+              {formatCurrency(feeBeforeGst)} + GST {Number(gstPercentage) || 0}% ({formatCurrency(gstAmount)})
+            </p>
           )}
         </div>
       </div>
@@ -2939,6 +3289,7 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             onChange={(registration) => setOrderForm(prev => ({ ...prev, registration }))}
             finalFee={calculateFinalFee()}
             disabled={updatingOrder}
+            locked={!isAdminApprover && (selectedOrder?.registrationAmount || 0) > 0}
           />
         ) : (
           <PaymentSourcesEditor
@@ -2952,6 +3303,9 @@ const handleFilterChange = (key: keyof Filters, value: any) => {
             loadingLoanPartners={loadingLoanPartners}
             disabled={updatingOrder}
             serverErrors={paymentServerErrors}
+            // an admission that came from a registration keeps its registration amount frozen for everyone
+            lockRegistration={!isAdminApprover || (selectedOrder?.orderType === 'Admission' && (selectedOrder?.registrationAmount || 0) > 0)}
+            orderDate={orderForm.orderDate}
           />
         )}
 

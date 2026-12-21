@@ -21,6 +21,7 @@ interface OrderLike {
   discount?: number;
   GSTEnabled?: boolean;
   GSTAmount?: number;
+  GSTPercentage?: number;
   finalFee: number;
   paymentSummary?: PaymentSummary;
   lumpsumPayments?: LumpsumPaymentEntry[];
@@ -139,7 +140,7 @@ export function PaymentBalanceSheet({ order, loanPartners = [] }: Props) {
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Course fee</p>
           <Line label="Total course fee" amount={formatINR(order.totalFee ?? finalFee)} />
           {toMoney(order.discount) > 0 && <Line label="Less: discount" amount={`− ${formatINR(order.discount)}`} tone="red" />}
-          {order.GSTEnabled && toMoney(order.GSTAmount) > 0 && <Line label="Add: GST" amount={`+ ${formatINR(order.GSTAmount)}`} />}
+          {order.GSTEnabled && toMoney(order.GSTAmount) > 0 && <Line label={`Add: GST${order.GSTPercentage ? ` (${order.GSTPercentage}%)` : ''}`} amount={`+ ${formatINR(order.GSTAmount)}`} />}
           <div className="mt-2 border-t border-slate-200 pt-2">
             <Line label="Final fee payable" amount={formatINR(finalFee)} bold />
           </div>
@@ -235,14 +236,14 @@ export function PaymentBalanceSheet({ order, loanPartners = [] }: Props) {
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+        <div className="min-w-0 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 sm:p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Total received</p>
-          <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700">{formatINR(received)}</p>
+          <p className="mt-1 text-lg font-bold tabular-nums text-emerald-700 sm:text-xl">{formatINR(received)}</p>
           <p className="mt-0.5 text-[11px] text-emerald-700/70">Lumpsum + loan amount + paid installments + paid credits</p>
         </div>
-        <div className={cn('rounded-xl border p-4', due > 0.01 ? 'border-orange-200 bg-orange-50/60' : 'border-slate-200 bg-slate-50')}>
+        <div className={cn('min-w-0 rounded-xl border p-3 sm:p-4', due > 0.01 ? 'border-orange-200 bg-orange-50/60' : 'border-slate-200 bg-slate-50')}>
           <p className={cn('text-xs font-semibold uppercase tracking-wide', due > 0.01 ? 'text-orange-700' : 'text-slate-500')}>Due amount</p>
-          <p className={cn('mt-1 text-xl font-bold tabular-nums', due > 0.01 ? 'text-orange-600' : 'text-slate-700')}>{formatINR(due)}</p>
+          <p className={cn('mt-1 text-lg font-bold tabular-nums sm:text-xl', due > 0.01 ? 'text-orange-600' : 'text-slate-700')}>{formatINR(due)}</p>
           {summary?.pendingCreditCount ? (
             <p className="mt-0.5 text-[11px] text-orange-700/70">
               incl. {summary.pendingCreditCount} pending credit{summary.pendingCreditCount > 1 ? 's' : ''} ({formatINR(summary.pendingCreditAmount)})

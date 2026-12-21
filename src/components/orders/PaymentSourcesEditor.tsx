@@ -27,6 +27,8 @@ import {
   newLumpsumDraft,
   newSubscriptionDraft,
   successfulSubscriptionAmount,
+  todayInput,
+  toDateInput,
   withRegistrationAmount,
   toMoney,
 } from '@/lib/orderPayments';
@@ -53,6 +55,10 @@ interface PaymentSourcesEditorProps {
    * registration amount and changing its date or mode (a reason is required).
    */
   canRevertPayments?: boolean;
+  /** Registration amount stays as punched (MOM point 10); admins can still change it. */
+  lockRegistration?: boolean;
+  /** Order date (yyyy-mm-dd…) – first EMI date may not be before it. */
+  orderDate?: string;
 }
 
 const num = (v: string) => {
@@ -157,7 +163,29 @@ export function PaymentSourcesEditor({
   disabled,
   serverErrors,
   canRevertPayments = false,
+  lockRegistration = false,
+  orderDate,
 }: PaymentSourcesEditorProps) {
+  // EMI date cannot be before the order date or the loan date (MOM 2026-12-19).
+  const orderDay = orderDate ? String(orderDate).slice(0, 10) : '';
+  const emiMin = (loanDate?: string) => [orderDay, loanDate ? String(loanDate).slice(0, 10) : ''].filter(Boolean).sort().pop() || undefined;
+  // Disbursement: on / after the loan date and before the first EMI date (MOM 2026-12-20).
+  const dayBefore = (day?: string) => {
+    if (!day) return undefined;
+    const d = new Date(`${String(day).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return undefined;
+    d.setDate(d.getDate() - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const disbursementError = (d: { loanDate?: string; firstEmiDate?: string; disbursementDate?: string }) => {
+    const disb = String(d.disbursementDate || '').slice(0, 10);
+    if (!disb) return '';
+    const loanDay = String(d.loanDate || '').slice(0, 10);
+    const emi = String(d.firstEmiDate || '').slice(0, 10);
+    if (loanDay && disb < loanDay) return 'Disbursement date cannot be before the loan date';
+    if (emi && disb >= emi) return 'Disbursement date must be before the first EMI date';
+    return '';
+  };
   const coverage = useMemo(() => calculateDraftCoverage(value, finalFee), [value, finalFee]);
 
   const update = <K extends keyof PaymentSourcesDraft>(key: K, list: PaymentSourcesDraft[K]) => onChange({ ...value, [key]: list });
@@ -264,6 +292,14 @@ export function PaymentSourcesEditor({
           const received = !!d.orig && isLumpsumReceived(d);
           const inactive = isLumpsumInactive(d);
           const locked = received && !canRevertPayments;
+          const regFrozen = lockRegistration && toMoney(d.orig?.registrationAmount) > 0;
+          // Registration entry: amount frozen; the admission payment's date / mode are editable
+          // (the registration's own date / mode are kept apart on the server).
+          const isRegEntry = toMoney(d.orig?.registrationAmount) > 0;
+          // registration entry: only the registration amount is frozen; date / mode stay editable
+          const dateModeLocked = locked && !isRegEntry;
+          const regPaidOn = toDateInput(d.orig?.registrationPaymentDate || d.orig?.paymentDate);
+          const regPaidBy = d.orig?.registrationPaymentMode || d.orig?.paymentMode;
           const reduced = !!d.orig && toMoney(d.amountReceived) < toMoney(d.orig.amountReceived);
           const olderPlan = !!d.orig && toMoney(d.orig.amount) - toMoney(d.orig.amountReceived) > 0.01;
           return (
@@ -279,7 +315,11 @@ export function PaymentSourcesEditor({
               }
               disabled={disabled}
               removeDisabledReason={
-                locked ? 'Money was received on this payment. Removing it needs the Revert Payment permission.' : undefined
+                regFrozen
+                  ? 'This is the registration payment. It is frozen and cannot be removed.'
+                  : locked
+                    ? 'Money was received on this payment. Removing it needs the Revert Payment permission.'
+                    : undefined
               }
               onRemove={() => update('lumpsumPayments', value.lumpsumPayments.filter((x) => x.key !== d.key))}
             >
@@ -291,7 +331,8 @@ export function PaymentSourcesEditor({
                     min={0}
                     className={inputCls}
                     value={d.registrationAmount}
-                    disabled={disabled || inactive}
+                    disabled={disabled || inactive || regFrozen}
+                    title={regFrozen ? 'The registration amount is frozen and cannot be changed' : undefined}
                     onChange={(e) =>
                       update(
                         'lumpsumPayments',
@@ -299,6 +340,7 @@ export function PaymentSourcesEditor({
                       )
                     }
                   />
+                  {regFrozen && <p className="mt-1 text-[11px] text-slate-400">Frozen – the registration amount cannot be changed</p>}
                 </div>
                 <div>
                   <Label className={fieldLabel}>Admission fee (partial/full)</Label>
@@ -308,9 +350,15 @@ export function PaymentSourcesEditor({
                     className={cn(inputCls, 'font-semibold text-emerald-700')}
                     value={Math.max(0, toMoney(toMoney(d.amountReceived) - toMoney(d.registrationAmount)))}
                     disabled={disabled || inactive}
-                    onChange={(e) =>
-                      patchLumpsum(d.key, { amountReceived: toMoney(toMoney(d.registrationAmount) + Math.max(0, num(e.target.value))) })
-                    }
+                    onChange={(e) => {
+                      const amountReceived = toMoney(toMoney(d.registrationAmount) + Math.max(0, num(e.target.value)));
+                      const patch: Partial<LumpsumDraft> = { amountReceived };
+                      // new money on the registration entry: default its date to today (not the registration day)
+                      if (isRegEntry && amountReceived - toMoney(d.orig?.amountReceived) > 0.009 && d.paymentDate === toDateInput(d.orig?.paymentDate)) {
+                        patch.paymentDate = todayInput();
+                      }
+                      patchLumpsum(d.key, patch);
+                    }}
                   />
                 </div>
                 <div className="col-span-2 md:col-span-4 -mt-1 rounded-lg border border-emerald-100 bg-emerald-50/60 px-3 py-1.5 text-[11px] text-emerald-800">
@@ -319,14 +367,25 @@ export function PaymentSourcesEditor({
                   <strong>Received {formatINR(d.amountReceived)}</strong>{' '}
                   <span className="text-emerald-700/70">(this amount is counted)</span>
                 </div>
+                {isRegEntry && (
+                  <div className="col-span-2 md:col-span-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-violet-100 bg-violet-50/60 px-3 py-1.5 text-[11px] text-violet-800">
+                    <Lock className="h-3 w-3" />
+                    <span>
+                      Registration payment: <b>{formatINR(d.orig?.registrationAmount || 0)}</b>
+                      {regPaidOn ? <> on <b>{regPaidOn.split('-').reverse().join('-')}</b></> : null}
+                      {regPaidBy ? <> via <b>{regPaidBy}</b></> : null}
+                    </span>
+                    <span className="text-violet-600/80">kept as it is; the date / mode below are for the money added now</span>
+                  </div>
+                )}
                 <div>
-                  <Label className={fieldLabel}>Payment date</Label>
-                  <Input type="date" className={inputCls} value={d.paymentDate} disabled={disabled || locked || inactive}
+                  <Label className={fieldLabel}>{isRegEntry ? 'Admission payment date' : 'Payment date'}</Label>
+                  <Input type="date" className={inputCls} value={d.paymentDate} disabled={disabled || dateModeLocked || inactive}
                     onChange={(e) => patchLumpsum(d.key, { paymentDate: e.target.value })} />
                 </div>
                 <div>
-                  <Label className={fieldLabel}>Mode</Label>
-                  <Select value={d.paymentMode || undefined} disabled={disabled || locked || inactive}
+                  <Label className={fieldLabel}>{isRegEntry ? 'Admission payment mode' : 'Mode'}</Label>
+                  <Select value={d.paymentMode || undefined} disabled={disabled || dateModeLocked || inactive}
                     onValueChange={(v) => patchLumpsum(d.key, { paymentMode: v })}>
                     <SelectTrigger className={inputCls}><SelectValue placeholder="Select" /></SelectTrigger>
                     <SelectContent>
@@ -342,7 +401,7 @@ export function PaymentSourcesEditor({
                     onChange={(e) => patchLumpsum(d.key, { remarks: e.target.value })} />
                 </div>
               </div>
-              {locked && (
+              {dateModeLocked && (
                 <p className="mt-2 text-[11px] text-slate-500">
                   Saved with {formatINR(d.orig!.amountReceived)} received. The amount received can only be increased (needs the Record
                   Payment permission); reducing it or changing the date or mode needs the Revert Payment permission.
@@ -436,12 +495,23 @@ export function PaymentSourcesEditor({
                 <div>
                   <Label className={fieldLabel}>First EMI date</Label>
                   <Input type="date" className={inputCls} value={d.firstEmiDate} disabled={disabled}
+                    min={emiMin(d.loanDate)}
                     onChange={(e) => patchLoan(d.key, { firstEmiDate: e.target.value })} />
+                  {d.firstEmiDate && emiMin(d.loanDate) && d.firstEmiDate < (emiMin(d.loanDate) as string) && (
+                    <p className="mt-1 text-[11px] text-rose-600">EMI date cannot be before the order / loan date</p>
+                  )}
                 </div>
                 <div>
                   <Label className={fieldLabel}>Disbursement date</Label>
                   <Input type="date" className={inputCls} value={d.disbursementDate} disabled={disabled}
+                    min={d.loanDate ? String(d.loanDate).slice(0, 10) : undefined}
+                    max={dayBefore(d.firstEmiDate)}
                     onChange={(e) => patchLoan(d.key, { disbursementDate: e.target.value })} />
+                  {disbursementError(d) ? (
+                    <p className="mt-1 text-[11px] text-rose-600">{disbursementError(d)}</p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-slate-400">On / after the loan date, before the first EMI</p>
+                  )}
                 </div>
                 <div className="col-span-2 md:col-span-1">
                   <Label className={fieldLabel}>Loan remark</Label>

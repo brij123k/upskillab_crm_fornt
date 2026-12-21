@@ -2,6 +2,7 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { TopNav } from './TopNav';
 import { SidebarProvider, useSidebar } from './SidebarContext';
+import { MandatoryActionsGate } from '@/components/orders/MandatoryActionsGate';
 import '@/styles/app-theme.css';
 
 interface PanelLayoutProps {
@@ -21,6 +22,8 @@ function PanelLayoutContent({ panel }: PanelLayoutProps) {
         <main className="p-6 lg:p-8">
           <Outlet />
         </main>
+        {/* Orders to punch / approvals that cannot be skipped (MOM 2026-12-19) */}
+        <MandatoryActionsGate panel={panel} />
       </div>
     </div>
   );

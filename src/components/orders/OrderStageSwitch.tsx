@@ -80,11 +80,14 @@ export function RegistrationFields({
   onChange,
   finalFee,
   disabled,
+  locked,
 }: {
   value: RegistrationInput;
   onChange: (next: RegistrationInput) => void;
   finalFee: number;
   disabled?: boolean;
+  /** Amount + date are frozen once the registration was punched (MOM 2026-12-19). */
+  locked?: boolean;
 }) {
   const balance = Math.max(0, toMoney(finalFee) - toMoney(value.registrationAmount));
   return (
@@ -98,7 +101,8 @@ export function RegistrationFields({
             value={value.registrationAmount || ''}
             onChange={(e) => onChange({ ...value, registrationAmount: toMoney(e.target.value) })}
             placeholder="e.g. 5000"
-            disabled={disabled}
+            disabled={disabled || locked}
+            title={locked ? 'The registration amount is locked once punched' : undefined}
             className="mt-1.5 rounded-xl border-slate-200 bg-white"
           />
         </div>
@@ -108,7 +112,7 @@ export function RegistrationFields({
             type="date"
             value={value.registrationDate}
             onChange={(e) => onChange({ ...value, registrationDate: e.target.value })}
-            disabled={disabled}
+            disabled={disabled || locked}
             className="mt-1.5 rounded-xl border-slate-200 bg-white"
           />
         </div>

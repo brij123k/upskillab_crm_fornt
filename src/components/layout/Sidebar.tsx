@@ -81,6 +81,7 @@ const adminNavItems: NavItem[] = [
   { icon: PhoneCall, label: 'Call Logs', path: '/admin/calls', module: 'call_logs' },
   { icon: Video, label: 'Meeting Logs', path: '/admin/meetings', module: 'meeting_logs' },
   { icon: ListOrdered, label: 'Orders', path: '/admin/orders', module: 'orders' },
+  { icon: ClipboardList, label: 'Order Approvals', path: '/admin/order-approvals', module: 'order_workflow' },
   { icon: Clock, label: 'Pending Credits', path: '/admin/pending-credits', module: 'pending_credits' },
   { icon: CreditCard, label: 'Payments', path: '/admin/payments', module: 'payments' },
   { icon: DollarSign, label: 'Subscriptions', path: '/admin/subscriptions', module: 'subscriptions' },
@@ -102,6 +103,7 @@ const bdNavItems: NavItem[] = [
   { icon: Video, label: 'Meeting Logs', path: '/bd/meetings', module: 'meeting_logs' },
   { icon: FileText, label: 'Task Management', path: '/bd/tasks', module: 'task' },
   { icon: ListOrdered, label: 'Orders', path: '/bd/orders', module: 'orders' },
+  { icon: ClipboardList, label: 'Order Approvals', path: '/bd/order-approvals', module: 'order_workflow' },
   { icon: Clock, label: 'Pending Credits', path: '/bd/pending-credits', module: 'pending_credits' },
   { icon: CreditCard, label: 'Payments', path: '/bd/payments', module: 'payments' },
   { icon: CreditCard, label: 'Loan Management', path: '/bd/loan-management', module: 'loans' },
@@ -217,6 +219,7 @@ export function Sidebar({ panel }: SidebarProps) {
       if (module === 'bd_settings') return true;
       if (module === 'payments') return hasPermission(permissions, 'orders', 'read_payment_history');
       if (module === 'loans') return hasPermission(permissions, 'orders', 'read_loans');
+      if (module === 'order_workflow') return hasPermission(permissions, 'orders', 'read');
       if (module === 'pending_credits') return hasPermission(permissions, 'orders', 'read_pending_credits');
       if (module === 'subscriptions') return hasPermission(permissions, 'orders', 'create') || hasPermission(permissions, 'orders', 'read_all');
       if (module === 'self' || module === 'hr_group') return true;

@@ -40,6 +40,7 @@ import { OrderManagementPage } from "./pages/bd/OrderManagementPage";
 import { PaymentHistoryPage } from "./pages/bd/PaymentHistoryPage";
 import { LoanManagementPage } from "./pages/bd/LoanManagementPage";
 import { PendingCreditsPage } from "./pages/orders/PendingCreditsPage";
+import { OrderApprovalsPage } from "./pages/orders/OrderApprovalsPage";
 import { SubscriptionsPage } from "./pages/orders/SubscriptionsPage";
 import { EnrolledLeadsPage } from "./pages/enrolled/EnrolledLeadsPage";
 import { ReportsPage } from '@/pages/reports/ReportsPage';
@@ -114,6 +115,7 @@ const AppRoutes = () => {
           <Route path="calls" element={<AdminCallLogsPage />} />
           <Route path="meetings" element={<AdminMeetingLogsPage />} />
           <Route path="orders" element={<AdminOrderManagementPage />} />
+          <Route path="order-approvals" element={<OrderApprovalsPage panel="admin" />} />
           <Route path="pending-credits" element={<PendingCreditsPage panel="admin" />} />
           <Route path="payments" element={<AdminPaymentHistoryPage />} />
           <Route path="subscriptions" element={<SubscriptionsPage panel="admin" />} />
@@ -170,6 +172,7 @@ const AppRoutes = () => {
           <Route path="calls" element={<CallLogsPage/>} />
           <Route path="meetings" element={<MeetingLogsPage />} />
           <Route path="orders" element={<OrderManagementPage />} />
+          <Route path="order-approvals" element={<OrderApprovalsPage panel="bd" />} />
           <Route path="pending-credits" element={<PendingCreditsPage panel="bd" />} />
           <Route path="payments" element={<PaymentHistoryPage />} />
           <Route path="loan-management" element={<LoanManagementPage />} />
