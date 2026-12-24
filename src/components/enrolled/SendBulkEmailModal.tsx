@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
+  Ban,
   AlignLeft,
   AlignRight,
   AlertTriangle,
@@ -38,7 +39,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import ApiConfig from '@/config/apiConfig';
-import { getDataHandlerWithToken, postDataHandlerWithTokenFormData } from '@/config/services';
+import { getDataHandlerWithToken, postDataHandlerWithToken, postDataHandlerWithTokenFormData } from '@/config/services';
 
 export interface BulkEmailRecipient {
   _id: string;
@@ -70,7 +71,10 @@ interface Campaign {
   sent: number;
   failed: number;
   skipped: number;
-  status: 'SENDING' | 'COMPLETED' | 'FAILED';
+  cancelled?: number;
+  /** Mails still waiting in the queue (detail call only). */
+  queued?: number;
+  status: 'SENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
   attachmentNames?: string[];
   inlineImages?: number;
   failures?: { name?: string; email?: string; error?: string }[];
@@ -200,6 +204,7 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
   const [html, setHtml] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [history, setHistory] = useState<Campaign[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -456,8 +461,22 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
     }
   };
 
+  const handleStop = async () => {
+    if (!campaign) return;
+    setStopping(true);
+    try {
+      const c: Campaign = await postDataHandlerWithToken(ApiConfig.enrolledLeadsEmailCampaignCancel(campaign._id), {}, true);
+      setCampaign(c);
+      toast({ title: 'Sending stopped', description: `${c.sent} sent before stopping; ${c.cancelled || 0} not sent.` });
+    } catch (e: unknown) {
+      toast({ title: 'Could not stop', description: errorText(e, 'Try again'), variant: 'destructive' });
+    } finally {
+      setStopping(false);
+    }
+  };
+
   const sender = senders.find((s) => s.id === senderId);
-  const processed = campaign ? campaign.sent + campaign.failed : 0;
+  const processed = campaign ? campaign.sent + campaign.failed + (campaign.cancelled || 0) : 0;
   const pct = campaign && campaign.recipients ? Math.round((processed / campaign.recipients) * 100) : 0;
 
   /* ---------- render ---------- */
@@ -795,19 +814,31 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
                   <Loader2 className="w-8 h-8 text-orange-500 animate-spin" />
                 ) : campaign.status === 'COMPLETED' ? (
                   <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+                ) : campaign.status === 'CANCELLED' ? (
+                  <Ban className="w-8 h-8 text-slate-400" />
                 ) : (
                   <XCircle className="w-8 h-8 text-red-500" />
                 )}
                 <div>
                   <div className="font-semibold text-slate-800">
-                    {campaign.status === 'SENDING' ? 'Sending…' : campaign.status === 'COMPLETED' ? 'Email sent' : 'Email not sent'}
+                    {campaign.status === 'SENDING'
+                      ? processed === 0 ? 'In the queue…' : 'Sending…'
+                      : campaign.status === 'COMPLETED'
+                        ? 'Email sent'
+                        : campaign.status === 'CANCELLED'
+                          ? 'Sending stopped'
+                          : 'Email not sent'}
                   </div>
                   <div className="text-sm text-slate-500">“{campaign.subject}” from {campaign.fromEmail}</div>
                 </div>
               </div>
               <div className="space-y-1.5">
                 <Progress value={pct} className="h-2" />
-                <div className="text-xs text-slate-500">{processed} of {campaign.recipients} processed</div>
+                <div className="text-xs text-slate-500">
+                  {processed} of {campaign.recipients} processed
+                  {campaign.status === 'SENDING' && typeof campaign.queued === 'number' && ` · ${campaign.queued} waiting in the queue`}
+                  {!!campaign.cancelled && ` · ${campaign.cancelled} not sent (stopped)`}
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-3">
@@ -824,7 +855,21 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
                 </div>
               </div>
               {campaign.status === 'SENDING' && (
-                <p className="text-xs text-slate-500">You can close this window – the mails keep going out. Check “Sent emails” later.</p>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2">
+                  <p className="text-xs text-slate-500">
+                    Mails go out one by one from a queue (a short pause between mails, temporary errors are retried).
+                    You can close this window – sending continues. Check “Sent emails” later.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleStop}
+                    disabled={stopping}
+                    className="rounded-xl border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 flex-shrink-0"
+                  >
+                    {stopping ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Ban className="w-4 h-4 mr-1.5" />} Stop sending
+                  </Button>
+                </div>
               )}
               {!!campaign.failures?.length && (
                 <div className="rounded-xl border border-red-100 bg-red-50/40 p-3 space-y-1 max-h-48 overflow-y-auto">
@@ -856,6 +901,9 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
                     onClick={() => {
                       setCampaign(c);
                       setView('progress');
+                      getDataHandlerWithToken(ApiConfig.enrolledLeadsEmailCampaign(c._id), null, null, true)
+                        .then((full: Campaign) => setCampaign(full))
+                        .catch(() => undefined);
                     }}
                     className="w-full text-left rounded-xl border border-slate-200 px-4 py-3 hover:border-orange-200 hover:bg-orange-50/40 transition-colors"
                   >
@@ -869,9 +917,10 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
                             c.status === 'COMPLETED' && 'border-emerald-200 bg-emerald-50 text-emerald-700',
                             c.status === 'FAILED' && 'border-red-200 bg-red-50 text-red-700',
                             c.status === 'SENDING' && 'border-orange-200 bg-orange-50 text-orange-700',
+                            c.status === 'CANCELLED' && 'border-slate-200 bg-slate-50 text-slate-600',
                           )}
                         >
-                          {c.status === 'SENDING' ? 'Sending' : c.status === 'COMPLETED' ? 'Sent' : 'Failed'}
+                          {c.status === 'SENDING' ? 'Sending' : c.status === 'COMPLETED' ? 'Sent' : c.status === 'CANCELLED' ? 'Stopped' : 'Failed'}
                         </Badge>
                         <span className="text-xs text-slate-400">{formatDate(c.createdAt)}</span>
                       </div>
@@ -880,6 +929,7 @@ export function SendBulkEmailModal({ open, onOpenChange, recipients, onSent }: P
                       <span>{c.sent}/{c.recipients} sent</span>
                       {c.failed > 0 && <span className="text-red-600">{c.failed} failed</span>}
                       {c.skipped > 0 && <span className="text-amber-700">{c.skipped} no email</span>}
+                      {!!c.cancelled && <span className="text-slate-500">{c.cancelled} not sent (stopped)</span>}
                       <span>from {c.fromEmail}</span>
                       {c.createdBy?.name && <span>by {c.createdBy.name}</span>}
                       {!!c.attachmentNames?.length && <span>{c.attachmentNames.length} attachment{c.attachmentNames.length > 1 ? 's' : ''}</span>}
