@@ -53,6 +53,7 @@ import { Avatar, KpiCard, KpiGrid, StageBadge, Tag } from '@/components/reports/
 import { ActiveBadge, BatchStatusPill, EnrolledLeadDetailDialog, startEnrolledCall } from '@/components/enrolled/EnrolledLeadDetailDialog';
 import { EnrolledCallData, EnrolledCallFeedbackModal } from '@/components/enrolled/EnrolledCallFeedbackModal';
 import { SendWhatsAppModal } from '@/components/whatsapp/SendWhatsAppModal';
+import { SendBulkEmailModal } from '@/components/enrolled/SendBulkEmailModal';
 import {
   ACTION_LABEL,
   ENROLLED_CALL_SAVED_EVENT,
@@ -183,6 +184,8 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
   const [exportingAll, setExportingAll] = useState(false);
   const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
   const [whatsAppCampaignSent, setWhatsAppCampaignSent] = useState(false);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailSent, setEmailSent] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTo, setAssignTo] = useState('');
   const [stageOpen, setStageOpen] = useState(false);
@@ -526,6 +529,26 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
     }
   };
 
+  // Bulk email: like WhatsApp, closing the modal after a send clears the selection.
+  const handleEmailModalChange = (open: boolean) => {
+    setEmailModalOpen(open);
+    if (open) {
+      setEmailSent(false);
+    } else if (emailSent) {
+      setEmailSent(false);
+      exitSelect();
+      fetchLeads();
+    }
+  };
+
+  const selectedEmailRecipients = selectedRecords
+    .filter((student) => selected.includes(student._id))
+    .map((student) => ({
+      _id: student._id,
+      name: student.fullName || student.username || '',
+      email: student.email || '',
+    }));
+
   const selectedWhatsAppRecipients = selectedRecords
     .filter((student) => selected.includes(student._id))
     .map((student) => ({
@@ -656,6 +679,11 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
               {perms.canUpdate && (
                 <Button variant="outline" onClick={() => setWhatsAppModalOpen(true)} disabled={!selected.length} className="rounded-xl border-slate-200 hover:bg-green-50 hover:text-green-700">
                   <MessageSquare className="w-4 h-4 mr-2" /> Send WhatsApp ({selected.length})
+                </Button>
+              )}
+              {perms.canUpdate && (
+                <Button variant="outline" onClick={() => setEmailModalOpen(true)} disabled={!selected.length} className="rounded-xl border-slate-200 hover:bg-orange-50 hover:text-orange-600">
+                  <Mail className="w-4 h-4 mr-2" /> Send Email ({selected.length})
                 </Button>
               )}
             </>
@@ -1209,6 +1237,13 @@ export function EnrolledLeadsPage({ panel = 'bd' }: Props) {
         selectedLeads={selectedWhatsAppRecipients}
         recipientType="enrolled"
         onSendSuccess={handleWhatsAppSend}
+      />
+
+      <SendBulkEmailModal
+        open={emailModalOpen}
+        onOpenChange={handleEmailModalChange}
+        recipients={selectedEmailRecipients}
+        onSent={() => setEmailSent(true)}
       />
 
       <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
