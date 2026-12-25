@@ -224,6 +224,8 @@ export function LeadsPage() {
   const [loading, setLoading] = useState(true);
   const [stages, setStages] = useState<StageType[]>([]);
   const [users, setUsers] = useState<UserType[]>([]);
+  // "Owner of" filter only: every user including admins (assign dropdowns keep `users`).
+  const [ownerUsers, setOwnerUsers] = useState<UserType[]>([]);
   const [leadHistory, setLeadHistory] = useState<LeadHistoryType[]>([]);
   const [assignReason, setAssignReason] = useState('');
   // Pagination
@@ -595,6 +597,16 @@ const handleBulkStageChange = async () => {
     }
   };
 
+  // Users for the "Owner of" filter: like fetchUsers, plus admin users.
+  const fetchOwnerUsers = async () => {
+    try {
+      const response = await getDataHandlerWithToken(ApiConfig.getAllProfile, { includeAdmins: true }, null, true);
+      if (Array.isArray(response)) setOwnerUsers(response);
+    } catch {
+      // the filter falls back to the normal user list
+    }
+  };
+
   // Fetch users
   const fetchUsers = async () => {
     try {
@@ -660,6 +672,7 @@ const handleBulkStageChange = async () => {
   // Lookup data (doesn't depend on filters) – load once
   useEffect(() => {
     fetchUsers();
+    fetchOwnerUsers();
     fetchStages();
     fetchPools();
   }, []);
@@ -2124,12 +2137,12 @@ const handleBulkStageChange = async () => {
         </div>
       </div>
 
-      {/* Row 3: Assigned To, Pool */}
+      {/* Row 3: Owner of (assigned user, admins included), Pool */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1">
-          <Label className="text-xs font-medium text-slate-500 uppercase tracking-wider">Assigned To</Label>
+          <Label className="text-xs font-medium text-slate-500 uppercase tracking-wider">Owner of</Label>
           <FilterMultiSelect
-              options={users.filter(user => user.status == "active").map(user => ({
+              options={(ownerUsers.length ? ownerUsers : users).filter(user => user.status == "active").map(user => ({
                 value: user._id,
                 label: user.name,
                 hint: user.employeeId ? `#${user.employeeId}` : user.role?.name,
@@ -2256,7 +2269,7 @@ const handleBulkStageChange = async () => {
           <Badge variant="secondary" className="bg-slate-100 text-slate-600 text-xs rounded-full">Stage: {filters.stageId.map(id => stages.find(s => s._id === id)?.name || id).join(', ')}</Badge>
         )}
         {filters.assignedTo.length > 0 && (
-          <Badge variant="secondary" className="bg-slate-100 text-slate-600 text-xs rounded-full">Assigned to: {filters.assignedTo.map(id => users.find(u => u._id === id)?.name || id).join(', ')}</Badge>
+          <Badge variant="secondary" className="bg-slate-100 text-slate-600 text-xs rounded-full">Owner of: {filters.assignedTo.map(id => (ownerUsers.find(u => u._id === id) || users.find(u => u._id === id))?.name || id).join(', ')}</Badge>
         )}
         {filters.poolId.length > 0 && (
           <Badge variant="secondary" className="bg-slate-100 text-slate-600 text-xs rounded-full">Pool: {filters.poolId.map(id => pools.find(p => p._id === id)?.name || id).join(', ')}</Badge>
