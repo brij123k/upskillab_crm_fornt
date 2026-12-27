@@ -411,7 +411,8 @@ export function AttendanceCalendarTab({
     } catch (error: any) {
       toast({
         title: 'Error',
-        description: error?.response?.data?.message || 'Failed to review the request',
+        // services.ts throws the response body itself (error.message), not the axios error
+        description: (Array.isArray(error?.message) ? error.message.join(', ') : error?.message) || error?.response?.data?.message || 'Failed to review the request',
         variant: 'destructive',
       });
     } finally {
