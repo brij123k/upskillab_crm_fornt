@@ -77,7 +77,10 @@ type AttendanceRecord = {
   dayType?: 'week_off' | 'holiday';
   compOff?: boolean;
   kraResult?: {
-    source?: 'holiday' | 'leave' | 'sandwich' | 'comp_off';
+    source?: 'holiday' | 'leave' | 'sandwich' | 'comp_off' | 'not_public_limit';
+    holidayType?: string;
+    notPublicUsed?: number;
+    notPublicLimit?: number;
     leave?: { leaveId?: string; leaveType?: string; leaveStatus?: string };
     revokedLeave?: { leaveId?: string; leaveType?: string };
     before?: string;
@@ -159,7 +162,17 @@ type LeaveRevocation = {
   reviewRemark?: string;
 };
 
-type CalendarHoliday = { _id: string; date: string; name: string; description?: string };
+type CalendarHoliday = {
+  _id: string;
+  date: string;
+  name: string;
+  description?: string;
+  type?: 'national' | 'regional' | 'government' | 'not_public';
+  typeLabel?: string;
+  /** Only on "Not a public Holiday" days: what the day means for me. */
+  notPublic?: { state: 'taken' | 'not_taken' | 'limit_reached' | 'available'; message: string };
+};
+type NotPublicSummary = { limit: number; used: number; remaining: number; limitReached: boolean; totalInYear: number };
 type CalendarLeave = {
   _id: string;
   leaveType: 'CL' | 'EL' | 'CO';
@@ -295,6 +308,7 @@ export function EmployeeAttendanceLeavePage() {
   });
   const [showFilters, setShowFilters] = useState(false);
   const [holidays, setHolidays] = useState<CalendarHoliday[]>([]);
+  const [notPublic, setNotPublic] = useState<NotPublicSummary | null>(null);
   const [monthLeaves, setMonthLeaves] = useState<CalendarLeave[]>([]);
   // Revoke a day of an approved leave (came to work on it)
   const [revokeLeave, setRevokeLeave] = useState<LeaveRecord | null>(null);
@@ -324,6 +338,7 @@ export function EmployeeAttendanceLeavePage() {
       );
       setAttendance(Array.isArray(response?.records) ? response.records : []);
       setHolidays(Array.isArray(response?.holidays) ? response.holidays : []);
+      if (currentYear === new Date().getFullYear()) setNotPublic(response?.notPublicHolidays || null);
       setMonthLeaves(Array.isArray(response?.leaves) ? response.leaves : []);
     } catch (error) {
       console.error('Failed to fetch attendance:', error);
@@ -435,7 +450,14 @@ export function EmployeeAttendanceLeavePage() {
     }
     const holiday = holidayOn(day);
     if (holiday) {
-      toast.info(`Holiday: ${holiday.name}`, { description: holiday.description || undefined });
+      if (holiday.type === 'not_public' && holiday.notPublic) {
+        const show = holiday.notPublic.state === 'limit_reached' ? toast.warning : toast.info;
+        show(`Optional Holiday: ${holiday.name}`, {
+          description: [holiday.notPublic.message, holiday.description].filter(Boolean).join(' • '),
+        });
+        return;
+      }
+      toast.info(`${holiday.typeLabel || 'Holiday'}: ${holiday.name}`, { description: holiday.description || undefined });
       return;
     }
     const leave = leaveOn(day);
@@ -793,7 +815,9 @@ export function EmployeeAttendanceLeavePage() {
                       "hover:scale-[1.02] hover:shadow-md",
                       day === null && "hover:bg-transparent cursor-default",
                       record && getStatusColor(record.status),
-                      !record && holiday && 'bg-purple-50 border border-purple-200 text-purple-700',
+                      !record && holiday && holiday.notPublic?.state === 'limit_reached' && 'bg-rose-50 border border-dashed border-rose-300 text-rose-700',
+                      !record && holiday && holiday.type === 'not_public' && holiday.notPublic?.state !== 'limit_reached' && 'bg-amber-50 border border-amber-200 text-amber-800',
+                      !record && holiday && holiday.type !== 'not_public' && 'bg-purple-50 border border-purple-200 text-purple-700',
                       !record && !holiday && leave && (leave.status === 'approved'
                         ? 'bg-indigo-50 border border-indigo-200 text-indigo-700'
                         : 'bg-amber-50 border border-dashed border-amber-300 text-amber-700'),
@@ -833,6 +857,16 @@ export function EmployeeAttendanceLeavePage() {
                             {record.status === 'holiday' && record.kraResult?.holidayName && (
                               <div className="text-[9px] truncate" title={record.reason}>{record.kraResult.holidayName}</div>
                             )}
+                            {record.status === 'holiday' && record.kraResult?.holidayType === 'not_public' && (
+                              <div className="text-[9px] font-semibold text-amber-700 truncate" title={record.reason}>
+                                Optional {record.kraResult.notPublicUsed}/{record.kraResult.notPublicLimit || 5}
+                              </div>
+                            )}
+                            {record.kraResult?.source === 'not_public_limit' && (
+                              <div className="text-[9px] font-semibold text-rose-700 truncate" title={record.reason}>
+                                Optional holiday limit reached
+                              </div>
+                            )}
                             {hasRequest && (
                               <div className="absolute top-1 right-1">
                                 <AlertTriangle className="w-3 h-3 text-amber-500" />
@@ -841,11 +875,14 @@ export function EmployeeAttendanceLeavePage() {
                           </div>
                         )}
                         {!record && holiday && (
-                          <div className="mt-1" title={holiday.description || holiday.name}>
+                          <div className="mt-1" title={holiday.notPublic?.message || holiday.description || holiday.name}>
                             <div className="flex items-center gap-0.5 text-[10px] font-semibold">
-                              <PartyPopper className="h-2.5 w-2.5" /> Holiday
+                              <PartyPopper className="h-2.5 w-2.5" /> {holiday.type === 'not_public' ? 'Optional' : 'Holiday'}
                             </div>
                             <div className="text-[9px] truncate">{holiday.name}</div>
+                            {holiday.notPublic?.state === 'limit_reached' && (
+                              <div className="text-[9px] font-semibold truncate">Can't take: limit reached</div>
+                            )}
                           </div>
                         )}
                         {!record && !holiday && leave && (
@@ -865,6 +902,7 @@ export function EmployeeAttendanceLeavePage() {
             <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded bg-indigo-200" /> Approved leave (CL / EL / CO)</span>
             <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded border border-dashed border-amber-400 bg-amber-50" /> Pending leave: absent if you do not log in</span>
             <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded bg-purple-200" /> Holiday</span>
+            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded bg-amber-200" /> Optional Holiday</span>
             <span className="flex items-center gap-1"><Gift className="h-3 w-3 text-emerald-600" /> Worked on a holiday / week off: +1 comp off</span>
             <span className="flex items-center gap-1"><Sandwich className="h-3 w-3 text-rose-600" /> Sandwich: absent before and after a holiday / week off / leave</span>
           </div>
@@ -959,6 +997,22 @@ export function EmployeeAttendanceLeavePage() {
                     : selectedRecord.compOff
                       ? `You worked and met your KRA on a ${selectedRecord.dayType === 'holiday' ? 'holiday' : 'week off'}. One comp off leave was added to your balance.`
                       : 'Approved leave.'}
+                </p>
+              </div>
+            )}
+
+            {(selectedRecord.kraResult?.source === 'not_public_limit' || selectedRecord.kraResult?.holidayType === 'not_public') && (
+              <div className={cn(
+                'rounded-xl border p-4',
+                selectedRecord.kraResult?.source === 'not_public_limit' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-800',
+              )}>
+                <p className="flex items-center gap-1.5 text-sm font-semibold">
+                  <PartyPopper className="h-4 w-4" /> Optional Holiday{selectedRecord.kraResult?.holidayName ? `: ${selectedRecord.kraResult.holidayName}` : ''}
+                </p>
+                <p className="mt-1 text-xs">
+                  {selectedRecord.kraResult?.source === 'not_public_limit'
+                    ? `You had already used all ${selectedRecord.kraResult.notPublicLimit || 5} of these holidays this year and did not log in, so this day is absent.`
+                    : `You took this optional holiday: ${selectedRecord.kraResult?.notPublicUsed} of ${selectedRecord.kraResult?.notPublicLimit || 5} used this year.`}
                 </p>
               </div>
             )}
@@ -1529,6 +1583,28 @@ export function EmployeeAttendanceLeavePage() {
                     <p className="mt-1 text-2xl font-bold text-emerald-800">{leaveStats.coRemaining}</p>
                     <p className="mt-0.5 text-[11px] text-emerald-600">Work on a holiday / week off and meet your KRA to earn one</p>
                   </div>
+                  {notPublic && (
+                    <div
+                      className={cn(
+                        'col-span-2 rounded-xl p-4 border bg-gradient-to-br',
+                        notPublic.limitReached
+                          ? 'from-rose-50 to-rose-100/50 border-rose-200'
+                          : 'from-orange-50 to-amber-100/50 border-amber-200',
+                      )}
+                    >
+                      <p className={cn('flex items-center gap-1.5 text-xs font-medium', notPublic.limitReached ? 'text-rose-700' : 'text-amber-700')}>
+                        <PartyPopper className="h-3.5 w-3.5" /> Optional Holiday
+                      </p>
+                      <p className={cn('mt-1 text-2xl font-bold', notPublic.limitReached ? 'text-rose-800' : 'text-amber-800')}>
+                        {notPublic.used} / {notPublic.limit}
+                      </p>
+                      <p className={cn('mt-0.5 text-[11px]', notPublic.limitReached ? 'text-rose-600' : 'text-amber-600')}>
+                        {notPublic.limitReached
+                          ? "Limit reached: you can't take any more optional holidays this year. If you don't log in on one, it is marked absent."
+                          : 'Used this year'}
+                      </p>
+                    </div>
+                  )}
                   <div className="rounded-xl bg-gradient-to-br from-amber-50 to-amber-100/50 p-4 border border-amber-200">
                     <p className="text-xs font-medium text-amber-700">Carried Forward</p>
                     <p className="mt-1 text-2xl font-bold text-amber-800">{leaveStats.carriedForward}</p>

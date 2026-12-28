@@ -29,7 +29,9 @@ import {
   Sandwich,
   Gift,
   Inbox,
+  Search,
 } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -163,6 +165,40 @@ interface CalendarLeave {
   leaveTo: string;
   revocations?: { _id: string; date: string; status: string }[];
 }
+
+/** All employees, one month: counts by status per day. */
+interface MonthOverview {
+  totalEmployees: number;
+  days: { date: string; counts: Record<string, number> }[];
+  holidays: CalendarHoliday[];
+}
+
+/** All employees, one day. */
+interface DayOverview {
+  date: string;
+  holiday: CalendarHoliday | null;
+  employees: { _id: string; name: string; email: string; employeeId: number | null; record: AttendanceRecord | null }[];
+}
+
+const OVERVIEW_CHIPS: { status: string; short: string; className: string }[] = [
+  { status: 'present', short: 'P', className: 'text-emerald-700' },
+  { status: 'absent', short: 'A', className: 'text-rose-700' },
+  { status: 'half_day', short: 'HD', className: 'text-amber-700' },
+  { status: 'leave', short: 'L', className: 'text-violet-700' },
+  { status: 'logged_in', short: 'In', className: 'text-sky-700' },
+];
+
+const DAY_FILTERS: { value: string; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'present', label: 'Present' },
+  { value: 'absent', label: 'Absent' },
+  { value: 'half_day', label: 'Half Day' },
+  { value: 'leave', label: 'Leave' },
+  { value: 'logged_in', label: 'Logged In' },
+  { value: 'holiday', label: 'Holiday' },
+  { value: 'week_off', label: 'Week Off' },
+  { value: 'none', label: 'No record' },
+];
 
 interface PendingRequest {
   _id: string;
@@ -324,16 +360,63 @@ export function AttendanceCalendarTab({
   const [rejecting, setRejecting] = useState<{ id: string; name: string } | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  // No employee selected: everyone's month, and everyone's attendance of a clicked day
+  const [overview, setOverview] = useState<MonthOverview | null>(null);
+  const [dayOpen, setDayOpen] = useState(false);
+  const [dayDate, setDayDate] = useState('');
+  const [dayData, setDayData] = useState<DayOverview | null>(null);
+  const [dayLoading, setDayLoading] = useState(false);
+  const [daySearch, setDaySearch] = useState('');
+  const [dayStatus, setDayStatus] = useState('all');
+  /** A record opened from the day list: go back to the list when it closes. */
+  const [returnToDay, setReturnToDay] = useState(false);
 
   const workingEmployees = useMemo(() => employees.filter(isWorking), [employees]);
 
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
 
-  // Fetch attendance for selected employee and month
+  /** Everyone: counts per day of the month + holidays. */
+  const fetchOverview = async () => {
+    try {
+      setLoading(true);
+      const res = await getDataHandlerWithToken(
+        ApiConfig.attendanceCalendarOverview,
+        { month: currentMonth + 1, year: currentYear },
+        null,
+        true,
+      );
+      setOverview(res || null);
+      setHolidays(Array.isArray(res?.holidays) ? res.holidays : []);
+    } catch (error: unknown) {
+      setOverview(null);
+      toast({ title: 'Error', description: (error as { message?: string })?.message || 'Failed to load attendance', variant: 'destructive' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** Everyone's attendance on one day (YYYY-MM-DD). */
+  const fetchDay = async (date: string) => {
+    try {
+      setDayLoading(true);
+      const res = await getDataHandlerWithToken(ApiConfig.attendanceCalendarDay, { date }, null, true);
+      setDayData(res || null);
+    } catch (error: unknown) {
+      setDayData(null);
+      toast({ title: 'Error', description: (error as { message?: string })?.message || 'Failed to load the day', variant: 'destructive' });
+    } finally {
+      setDayLoading(false);
+    }
+  };
+
+  // Fetch attendance for selected employee and month (everyone when none is selected)
   const fetchAttendance = async () => {
     if (!selectedEmployee) {
       setAttendanceData([]);
+      setMonthLeaves([]);
+      await fetchOverview();
+      if (dayDate && (dayOpen || returnToDay)) await fetchDay(dayDate);
       return;
     }
 
@@ -367,10 +450,48 @@ export function AttendanceCalendarTab({
   };
 
   useEffect(() => {
-    if (selectedEmployee) {
-      fetchAttendance();
-    }
+    fetchAttendance();
   }, [selectedEmployee, currentMonth, currentYear]);
+
+  // Back to the day list after the record opened from it is closed
+  useEffect(() => {
+    if (returnToDay && !isViewModalOpen && !isEditModalOpen && !rejecting) {
+      setReturnToDay(false);
+      setDayOpen(true);
+    }
+  }, [returnToDay, isViewModalOpen, isEditModalOpen, rejecting]);
+
+  const openDayRecord = (record: AttendanceRecord) => {
+    setSelectedRecord(record);
+    setEditRemark(record.reason || '');
+    setEditStatus(record.status);
+    setDayOpen(false);
+    setReturnToDay(true);
+    setIsViewModalOpen(true);
+  };
+
+  const overviewOn = (day: number) => {
+    const key = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return overview?.days.find((d) => dayKeyOf(d.date) === key)?.counts || null;
+  };
+
+  const dayRows = useMemo(() => {
+    const q = daySearch.trim().toLowerCase();
+    return (dayData?.employees || []).filter((e) => {
+      if (dayStatus === 'none' ? !!e.record : dayStatus !== 'all' && e.record?.status !== dayStatus) return false;
+      if (!q) return true;
+      return e.name.toLowerCase().includes(q) || e.email.toLowerCase().includes(q) || String(e.employeeId ?? '').includes(q);
+    });
+  }, [dayData, daySearch, dayStatus]);
+
+  const dayCounts = useMemo(() => {
+    const c: Record<string, number> = { all: dayData?.employees.length || 0, none: 0 };
+    for (const e of dayData?.employees || []) {
+      const k = e.record?.status || 'none';
+      c[k] = (c[k] || 0) + 1;
+    }
+    return c;
+  }, [dayData]);
 
   /* ---------------- attendance requests ---------------- */
   const fetchRequests = async () => {
@@ -407,7 +528,7 @@ export function AttendanceCalendarTab({
       setRejectReason('');
       setIsViewModalOpen(false);
       await fetchRequests();
-      if (selectedEmployee) await fetchAttendance();
+      await fetchAttendance();
     } catch (error: any) {
       toast({
         title: 'Error',
@@ -484,7 +605,17 @@ export function AttendanceCalendarTab({
 
   // Handle date click
   const handleDateClick = (day: number | null) => {
-    if (!day || !selectedEmployee) return;
+    if (!day) return;
+    if (!selectedEmployee) {
+      const key = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      setDayDate(key);
+      setDayData(null);
+      setDaySearch('');
+      setDayStatus('all');
+      setDayOpen(true);
+      fetchDay(key);
+      return;
+    }
     const record = getAttendanceForDate(day);
     if (record) {
       setSelectedRecord(record);
@@ -578,9 +709,10 @@ export function AttendanceCalendarTab({
           {weeks.map((week, weekIndex) => (
             <div key={weekIndex} className="grid grid-cols-7 gap-0.5">
               {week.map((day, dayIndex) => {
-                const record = day ? getAttendanceForDate(day) : null;
+                const record = day && selectedEmployee ? getAttendanceForDate(day) : null;
                 const hasRequest = record ? hasAttendanceRequest(record) : false;
                 const holiday = day ? holidayOn(day) : null;
+                const counts = day && !selectedEmployee ? overviewOn(day) : null;
                 const leave = day ? leaveOn(day) : null;
                 const isToday = day === new Date().getDate() && 
                                currentMonth === new Date().getMonth() && 
@@ -643,6 +775,15 @@ export function AttendanceCalendarTab({
                                 <AlertTriangle className="w-3 h-3 text-amber-500" />
                               </div>
                             )}
+                          </div>
+                        )}
+                        {counts && (
+                          <div className="mt-1 flex flex-wrap gap-x-1.5 gap-y-0 text-[9px] font-semibold leading-tight">
+                            {OVERVIEW_CHIPS.filter((c) => counts[c.status]).map((c) => (
+                              <span key={c.status} className={c.className} title={getStatusLabel(c.status)}>
+                                {c.short} {counts[c.status]}
+                              </span>
+                            ))}
                           </div>
                         )}
                         {!record && holiday && (
@@ -713,7 +854,8 @@ export function AttendanceCalendarTab({
                 setSelectedEmployee(value);
                 setStatusFilter('all');
               }}
-              placeholder="Select employee"
+              placeholder="All employees (select one for their calendar)"
+              allowClear
               className="mt-1"
             />
           </div>
@@ -769,7 +911,7 @@ export function AttendanceCalendarTab({
           >
             Today
           </Button>
-          {selectedEmployee && (
+          {(
             <Button
               variant="outline"
               size="sm"
@@ -799,22 +941,24 @@ export function AttendanceCalendarTab({
       {selectedEmployee && !loading && attendanceData.length > 0 && renderStats()}
 
       {/* Content */}
-      {!selectedEmployee ? (
-        <Card className="bg-white border-0 shadow-sm">
-          <div className="flex flex-col items-center justify-center py-20">
-            <Users className="w-12 h-12 text-slate-300" />
-            <h3 className="mt-3 text-base font-medium text-slate-700">Select an Employee</h3>
-            <p className="text-sm text-slate-400">Choose an employee to view their attendance</p>
-          </div>
-        </Card>
-      ) : loading ? (
+      {!selectedEmployee && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+          <span className="flex items-center gap-1.5 font-medium text-slate-600">
+            <Users className="h-3.5 w-3.5" /> All employees{overview ? ` (${overview.totalEmployees} active)` : ''}: click a date to see everyone's attendance
+          </span>
+          {OVERVIEW_CHIPS.map((c) => (
+            <span key={c.status}><b className={c.className}>{c.short}</b> {getStatusLabel(c.status)}</span>
+          ))}
+        </div>
+      )}
+      {loading && !(!selectedEmployee && overview) ? (
         <Card className="bg-white border-0 shadow-sm">
           <div className="flex flex-col items-center justify-center py-20">
             <Loader2 className="w-8 h-8 animate-spin mx-auto text-orange-400" />
             <p className="mt-3 text-slate-500">Loading attendance data...</p>
           </div>
         </Card>
-      ) : attendanceData.length === 0 && !holidays.length && !monthLeaves.length ? (
+      ) : selectedEmployee && attendanceData.length === 0 && !holidays.length && !monthLeaves.length ? (
         <Card className="bg-white border-0 shadow-sm">
           <div className="flex flex-col items-center justify-center py-20">
             <CalendarIcon className="w-12 h-12 text-slate-300" />
@@ -825,6 +969,101 @@ export function AttendanceCalendarTab({
       ) : (
         renderMonthlyCalendar()
       )}
+
+      {/* Everyone's attendance on one day (no employee selected) */}
+      <Dialog open={dayOpen} onOpenChange={setDayOpen}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-3xl max-h-[calc(100dvh-1.5rem)] overflow-hidden rounded-2xl p-4 sm:p-6 flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="pr-6 text-lg sm:text-xl text-slate-800 flex items-center gap-2">
+              <Users className="h-5 w-5 text-orange-500" />
+              Attendance of all employees
+            </DialogTitle>
+            <DialogDescription className="flex flex-wrap items-center gap-2">
+              {dayDate && formatDateDisplay(new Date(`${dayDate}T00:00:00`).toISOString())}
+              {dayData?.holiday && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">
+                  <PartyPopper className="h-3 w-3" /> {dayData.holiday.name}
+                </span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-wrap gap-1.5">
+            {DAY_FILTERS.filter((f) => f.value === 'all' || dayCounts[f.value]).map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => setDayStatus(f.value)}
+                className={cn(
+                  'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                  dayStatus === f.value ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50',
+                )}
+              >
+                {f.label} <span className="text-slate-400">{dayCounts[f.value] || 0}</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              value={daySearch}
+              onChange={(e) => setDaySearch(e.target.value)}
+              placeholder="Search name, email or ID"
+              className="pl-9 rounded-xl border-slate-200"
+            />
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto -mx-1 px-1">
+            {dayLoading && !dayData ? (
+              <div className="flex items-center justify-center py-12 text-sm text-slate-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-orange-400" /> Loading...
+              </div>
+            ) : !dayRows.length ? (
+              <p className="py-12 text-center text-sm text-slate-400">No employees match</p>
+            ) : (
+              <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+                {dayRows.map((e) => {
+                  const r = e.record;
+                  return (
+                    <li key={e._id}>
+                      <button
+                        type="button"
+                        disabled={!r}
+                        onClick={() => r && openDayRecord(r)}
+                        className={cn(
+                          'flex w-full flex-col gap-1 px-3 py-2.5 text-left sm:flex-row sm:items-center sm:gap-3',
+                          r ? 'hover:bg-slate-50 cursor-pointer' : 'cursor-default opacity-70',
+                        )}
+                      >
+                        <div className="min-w-0 sm:w-56 sm:shrink-0">
+                          <p className="truncate text-sm font-medium text-slate-800">{e.name || 'Unknown'}</p>
+                          <p className="truncate text-[11px] text-slate-400">#{e.employeeId ?? 'N/A'}{e.email ? ` · ${e.email}` : ''}</p>
+                        </div>
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          {r ? (
+                            <span className={cn('inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium', getStatusColor(r.status))}>
+                              {getStatusLabel(r.status)}{r.status === 'leave' && r.leaveType ? ` · ${r.leaveType}` : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex shrink-0 rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">No record</span>
+                          )}
+                          {r?.attendanceRequest?.status === 'pending' && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-amber-600">
+                              <AlertTriangle className="h-3 w-3" /> Request
+                            </span>
+                          )}
+                          {r?.reason && <span className="truncate text-xs text-slate-500" title={r.reason}>{r.reason}</span>}
+                        </div>
+                        {r && <Eye className="hidden h-4 w-4 shrink-0 text-slate-300 sm:block" />}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isViewModalOpen} onOpenChange={setIsViewModalOpen}>
   <DialogContent className="rounded-2xl max-w-2xl max-h-[80vh] overflow-y-auto">

@@ -320,6 +320,8 @@ addNewLevel: `${url}/level`,
   attendanceRequests:`${url}/attendance/recheck`,
   reviewAttendanceRequest:(requestId:string)=>`${url}/attendance/recheck/${requestId}/review`,
   attendanceCalendar:`${url}/attendance/calendar`,
+  attendanceCalendarOverview:`${url}/attendance/calendar/overview`,
+  attendanceCalendarDay:`${url}/attendance/calendar/day`,
 
   // Dashboard
   revenueGraph:`${url}/order/report/monthly-revenue-graph`,

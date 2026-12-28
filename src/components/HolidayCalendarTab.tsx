@@ -46,15 +46,70 @@ interface Holiday {
   name: string;
   date: string;
   description: string;
+  type?: HolidayType;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+type HolidayType = 'national' | 'regional' | 'government' | 'not_public';
+
+const HOLIDAY_TYPES: { value: HolidayType; label: string; badge: string }[] = [
+  { value: 'national', label: 'National Holiday', badge: 'bg-orange-100 text-orange-700 border-orange-200' },
+  { value: 'regional', label: 'Regional Holiday', badge: 'bg-sky-100 text-sky-700 border-sky-200' },
+  { value: 'government', label: 'Government Holiday', badge: 'bg-violet-100 text-violet-700 border-violet-200' },
+  { value: 'not_public', label: 'Not a public Holiday', badge: 'bg-amber-100 text-amber-800 border-amber-200' },
+];
+
+const holidayTypeOf = (type?: string) => HOLIDAY_TYPES.find((t) => t.value === type) || HOLIDAY_TYPES[0];
+
+function HolidayTypeBadge({ type }: { type?: string }) {
+  const t = holidayTypeOf(type);
+  return (
+    <span className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap', t.badge)}>
+      {t.label}
+    </span>
+  );
+}
+
+function HolidayTypePicker({ value, onChange }: { value: string; onChange: (v: HolidayType) => void }) {
+  return (
+    <div>
+      <Label className="text-sm font-medium text-slate-700">Holiday Type *</Label>
+      <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Holiday type">
+        {HOLIDAY_TYPES.map((t) => {
+          const active = value === t.value;
+          return (
+            <button
+              key={t.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => onChange(t.value)}
+              className={cn(
+                'rounded-xl border px-3 py-2 text-left transition-colors',
+                active ? 'border-orange-500 bg-orange-50 ring-1 ring-orange-500' : 'border-slate-200 hover:bg-slate-50',
+              )}
+            >
+              <span className="block text-sm font-medium text-slate-800">{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 interface HolidayCalendarTabProps {
   onRefresh?: () => void;
   fetching?: boolean;
 }
+
+const errorText = (error: unknown): string => {
+  const e = error as { message?: unknown; response?: { data?: { message?: unknown } } } | null;
+  const m = (e?.message ?? e?.response?.data?.message) as string | string[] | undefined;
+  return Array.isArray(m) ? m.join(', ') : m || '';
+};
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -101,7 +156,8 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
   const [formData, setFormData] = useState({
     name: '',
     date: '',
-    description: ''
+    description: '',
+    type: '' as HolidayType | '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -231,7 +287,8 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
       const payload = {
         name: formData.name,
         date: formData.date,
-        description: formData.description || formData.name
+        description: formData.description || formData.name,
+        type: formData.type,
       };
       const response = await postDataHandlerWithToken(ApiConfig.holiday, payload, true);
       
@@ -241,14 +298,14 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
           description: 'Holiday added successfully',
         });
         setIsModalOpen(false);
-        setFormData({ name: '', date: '', description: '' });
+        setFormData({ name: '', date: '', description: '', type: '' });
         await fetchHolidays();
         if (onRefresh) onRefresh();
       }
     } catch (error: any) {
       toast({
         title: 'Error',
-        description: error?.response?.data?.message || 'Failed to add holiday',
+        description: errorText(error) || 'Failed to add holiday',
         variant: 'destructive',
       });
     } finally {
@@ -264,7 +321,8 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
       const payload = {
         name: formData.name,
         date: formData.date,
-        description: formData.description || formData.name
+        description: formData.description || formData.name,
+        type: formData.type || 'national',
       };
       const endpoint = ApiConfig.changeHoliday(selectedHoliday._id);
       const response = await patchTokenDataHandler(endpoint, payload, true);
@@ -277,14 +335,14 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
         setIsEditModalOpen(false);
         setIsViewModalOpen(false);
         setSelectedHoliday(null);
-        setFormData({ name: '', date: '', description: '' });
+        setFormData({ name: '', date: '', description: '', type: '' });
         await fetchHolidays();
         if (onRefresh) onRefresh();
       }
     } catch (error: any) {
       toast({
         title: 'Error',
-        description: error?.response?.data?.message || 'Failed to update holiday',
+        description: errorText(error) || 'Failed to update holiday',
         variant: 'destructive',
       });
     } finally {
@@ -323,7 +381,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
     } catch (error: any) {
       toast({
         title: 'Error',
-        description: error?.response?.data?.message || 'Failed to delete holiday',
+        description: errorText(error) || 'Failed to delete holiday',
         variant: 'destructive',
       });
     } finally {
@@ -345,7 +403,8 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
     setFormData({
       name: holiday.name,
       date: formattedDate,
-      description: holiday.description || ''
+      description: holiday.description || '',
+      type: holiday.type || 'national',
     });
     setIsEditModalOpen(true);
   };
@@ -418,6 +477,9 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                             <div className="text-[10px] font-medium text-orange-700 truncate leading-tight">
                               {holidayName.length > 15 ? holidayName.substring(0, 15) + '...' : holidayName}
                             </div>
+                            {holidaysOnDate[0]?.type === 'not_public' && (
+                              <div className="mt-0.5 text-[9px] font-medium text-amber-700">Not public</div>
+                            )}
                           </div>
                         )}
                       </>
@@ -575,6 +637,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                   <TableRow className="bg-slate-50 border-b border-slate-100">
                     <TableHead className="text-xs font-semibold text-slate-500 uppercase">#</TableHead>
                     <TableHead className="text-xs font-semibold text-slate-500 uppercase">Holiday Name</TableHead>
+                    <TableHead className="text-xs font-semibold text-slate-500 uppercase">Type</TableHead>
                     <TableHead className="text-xs font-semibold text-slate-500 uppercase">Date (IST)</TableHead>
                     <TableHead className="text-xs font-semibold text-slate-500 uppercase">Description</TableHead>
                     <TableHead className="text-xs font-semibold text-slate-500 uppercase">Status</TableHead>
@@ -594,6 +657,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                         <TableCell className="font-medium text-slate-800 text-sm">
                           {holiday.name}
                         </TableCell>
+                        <TableCell><HolidayTypeBadge type={holiday.type} /></TableCell>
                         <TableCell className="text-sm text-slate-600">
                           {formattedDate}
                         </TableCell>
@@ -798,9 +862,9 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
 
       {/* Add Holiday Modal - Styled like CallLogs modal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="rounded-2xl max-w-md">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-6 max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-xl text-slate-800">Add Holiday</DialogTitle>
+            <DialogTitle className="pr-6 text-lg sm:text-xl text-slate-800">Add Holiday</DialogTitle>
             <DialogDescription>
               Add a new holiday for {selectedDate?.toLocaleDateString('en-US', { 
                 year: 'numeric', 
@@ -828,6 +892,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                 className="mt-1.5 rounded-xl border-slate-200 focus:border-orange-500 focus:ring-orange-500"
               />
             </div>
+            <HolidayTypePicker value={formData.type} onChange={(type) => setFormData({ ...formData, type })} />
             <div>
               <Label className="text-sm font-medium text-slate-700">Description (Optional)</Label>
               <Textarea
@@ -839,7 +904,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
               />
             </div>
           </div>
-          <DialogFooter className="gap-2">
+          <DialogFooter className="gap-2 sm:space-x-0 [&>button]:w-full sm:[&>button]:w-auto">
             <Button
               variant="outline"
               onClick={() => setIsModalOpen(false)}
@@ -849,7 +914,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
             </Button>
             <Button
               onClick={handleAddHoliday}
-              disabled={!formData.name || !formData.date || isSubmitting}
+              disabled={!formData.name || !formData.date || !formData.type || isSubmitting}
               className="bg-orange-600 hover:bg-orange-700 text-white rounded-xl"
             >
               {isSubmitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
@@ -861,9 +926,9 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
 
       {/* View Holiday Modal - Styled like CallLogs modal */}
       <Dialog open={isViewModalOpen} onOpenChange={setIsViewModalOpen}>
-        <DialogContent className="rounded-2xl max-w-md">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-6 max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-xl text-slate-800 flex items-center gap-2">
+            <DialogTitle className="pr-6 text-lg sm:text-xl text-slate-800 flex items-center gap-2">
               <Eye className="h-5 w-5 text-orange-500" />
               Holiday Details
             </DialogTitle>
@@ -874,7 +939,11 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                 <div className="space-y-3">
                   <div>
                     <p className="text-xs text-slate-500 uppercase font-semibold">Holiday Name</p>
-                    <p className="mt-1 font-medium text-slate-800">{selectedHoliday.name}</p>
+                    <p className="mt-1 font-medium text-slate-800 break-words">{selectedHoliday.name}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500 uppercase font-semibold">Type</p>
+                    <p className="mt-1"><HolidayTypeBadge type={selectedHoliday.type} /></p>
                   </div>
                   <div>
                     <p className="text-xs text-slate-500 uppercase font-semibold">Date (IST)</p>
@@ -889,7 +958,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                   {selectedHoliday.description && (
                     <div>
                       <p className="text-xs text-slate-500 uppercase font-semibold">Description</p>
-                      <p className="mt-1 text-slate-700">{selectedHoliday.description}</p>
+                      <p className="mt-1 text-slate-700 break-words whitespace-pre-wrap">{selectedHoliday.description}</p>
                     </div>
                   )}
                   <div>
@@ -906,7 +975,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
               </div>
             </div>
           )}
-          <DialogFooter className="gap-2">
+          <DialogFooter className="gap-2 sm:space-x-0 [&>button]:w-full sm:[&>button]:w-auto">
             <Button
               variant="outline"
               onClick={() => setIsViewModalOpen(false)}
@@ -944,9 +1013,9 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
 
       {/* Edit Holiday Modal - Styled like CallLogs modal */}
       <Dialog open={isEditModalOpen} onOpenChange={setIsEditModalOpen}>
-        <DialogContent className="rounded-2xl max-w-md">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-6 max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-xl text-slate-800">Edit Holiday</DialogTitle>
+            <DialogTitle className="pr-6 text-lg sm:text-xl text-slate-800">Edit Holiday</DialogTitle>
             <DialogDescription>Update holiday details</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -968,6 +1037,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
                 className="mt-1.5 rounded-xl border-slate-200 focus:border-orange-500 focus:ring-orange-500"
               />
             </div>
+            <HolidayTypePicker value={formData.type} onChange={(type) => setFormData({ ...formData, type })} />
             <div>
               <Label className="text-sm font-medium text-slate-700">Description (Optional)</Label>
               <Textarea
@@ -979,7 +1049,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
               />
             </div>
           </div>
-          <DialogFooter className="gap-2">
+          <DialogFooter className="gap-2 sm:space-x-0 [&>button]:w-full sm:[&>button]:w-auto">
             <Button
               variant="outline"
               onClick={() => setIsEditModalOpen(false)}
@@ -1001,9 +1071,9 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
 
       {/* Delete Confirmation Modal - Styled like CallLogs modal */}
       <Dialog open={isDeleteModalOpen} onOpenChange={setIsDeleteModalOpen}>
-        <DialogContent className="rounded-2xl max-w-sm">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-6 max-w-sm">
           <DialogHeader>
-            <DialogTitle className="text-xl text-slate-800 flex items-center gap-2">
+            <DialogTitle className="pr-6 text-lg sm:text-xl text-slate-800 flex items-center gap-2">
               <AlertCircle className="h-5 w-5 text-red-500" />
               Confirm Delete
             </DialogTitle>
@@ -1023,7 +1093,7 @@ export function HolidayCalendarTab({ onRefresh, fetching }: HolidayCalendarTabPr
               </p>
             </div>
           )}
-          <DialogFooter className="gap-2">
+          <DialogFooter className="gap-2 sm:space-x-0 [&>button]:w-full sm:[&>button]:w-auto">
             <Button
               variant="outline"
               onClick={() => setIsDeleteModalOpen(false)}
